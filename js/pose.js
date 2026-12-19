@@ -38,11 +38,12 @@ export const POSE_CONNECTIONS = [
 let poseLandmarker = null;
 let loadingPromise = null;
 
-export const MEDIAPIPE_MODEL_CACHE = 'fitcount-ai-model-v1';
+export const MEDIAPIPE_MODEL_CACHE = 'garryfit-ai-model-v2';
 export const MEDIAPIPE_ASSETS = {
   bundle: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs',
   wasmBase: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
-  model: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
+  model: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
+  modelLite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'
 };
 
 /**
@@ -52,7 +53,7 @@ export async function isPoseModelCached() {
   if (!('caches' in window)) return false;
   try {
     const cache = await caches.open(MEDIAPIPE_MODEL_CACHE);
-    const hit = await cache.match(MEDIAPIPE_ASSETS.model);
+    const hit = (await cache.match(MEDIAPIPE_ASSETS.model)) || (await cache.match(MEDIAPIPE_ASSETS.modelLite));
     return Boolean(hit);
   } catch {
     return false;
@@ -103,32 +104,24 @@ export async function loadPoseLandmarker(onStatus) {
       onStatus?.('Initializing WebAssembly runtime...');
       const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_ASSETS.wasmBase);
 
-      onStatus?.('Loading pose model...');
+      onStatus?.('Loading high-accuracy pose model...');
+      const createOpts = (modelPath, delegate) => ({
+        baseOptions: { modelAssetPath: modelPath, delegate },
+        runningMode: 'VIDEO',
+        numPoses: 1,
+        minPoseDetectionConfidence: 0.55,
+        minPosePresenceConfidence: 0.55,
+        minTrackingConfidence: 0.6
+      });
       try {
-        poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: MEDIAPIPE_ASSETS.model,
-            delegate: 'GPU'
-          },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.5,
-          minPosePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5
-        });
+        poseLandmarker = await PoseLandmarker.createFromOptions(fileset, createOpts(MEDIAPIPE_ASSETS.model, 'GPU'));
       } catch {
-        // Fallback to CPU delegate if WebGL/GPU unavailable
-        poseLandmarker = await PoseLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: MEDIAPIPE_ASSETS.model,
-            delegate: 'CPU'
-          },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.5,
-          minPosePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5
-        });
+        try {
+          poseLandmarker = await PoseLandmarker.createFromOptions(fileset, createOpts(MEDIAPIPE_ASSETS.model, 'CPU'));
+        } catch {
+          // Graceful fallback to lighter model if device lacks memory/speed
+          poseLandmarker = await PoseLandmarker.createFromOptions(fileset, createOpts(MEDIAPIPE_ASSETS.modelLite, 'CPU'));
+        }
       }
 
       onStatus?.('AI Pose Model Ready');
@@ -144,39 +137,55 @@ export async function loadPoseLandmarker(onStatus) {
 
 /**
  * Calculate 2D joint angle (degrees) at vertex b formed by points a-b-c.
+ * Multiplies normalized x coordinates by `aspect` (videoWidth / videoHeight)
+ * so angles stay true on 4:3 and 16:9 cameras (no horizontal stretch error).
  */
-export function calculateAngle(a, b, c) {
+export function calculateAngle(a, b, c, aspect = 1) {
   if (!a || !b || !c) return null;
-  const rad = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
+  const ax = (a.x - b.x) * aspect;
+  const ay = a.y - b.y;
+  const cx = (c.x - b.x) * aspect;
+  const cy = c.y - b.y;
+  const rad = Math.atan2(cy, cx) - Math.atan2(ay, ax);
   let deg = Math.abs((rad * 180) / Math.PI);
   if (deg > 180) deg = 360 - deg;
   return deg;
 }
 
-export function pointVisible(p, minVis = 0.45) {
+export function pointVisible(p, minVis = 0.5) {
   return Boolean(p && (p.visibility === undefined || p.visibility >= minVis));
 }
 
-export function distance2D(a, b) {
+export function distance2D(a, b, aspect = 1) {
   if (!a || !b) return 0;
-  return Math.hypot(a.x - b.x, a.y - b.y);
+  return Math.hypot((a.x - b.x) * aspect, a.y - b.y);
 }
 
 /**
- * Exponential Moving Average smoother to prevent jittery angles.
+ * Spike-rejecting smoother: 3-frame median filter + Exponential Moving Average.
+ * Kills single-frame MediaPipe teleportation spikes while keeping real reps snappy.
  */
 export class AngleSmoother {
-  constructor(alpha = 0.35) {
+  constructor(alpha = 0.42) {
     this.alpha = alpha;
     this.value = null;
+    this.window = [];
   }
   reset() {
     this.value = null;
+    this.window = [];
   }
   update(next) {
     if (next === null || Number.isNaN(next)) return this.value;
-    if (this.value === null) this.value = next;
-    else this.value = this.alpha * next + (1 - this.alpha) * this.value;
+    this.window.push(next);
+    if (this.window.length > 3) this.window.shift();
+    let sample = next;
+    if (this.window.length === 3) {
+      const sorted = [...this.window].sort((a, b) => a - b);
+      sample = sorted[1]; // median rejects one-frame outliers
+    }
+    if (this.value === null) this.value = sample;
+    else this.value = this.alpha * sample + (1 - this.alpha) * this.value;
     return this.value;
   }
 }

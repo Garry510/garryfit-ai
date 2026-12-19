@@ -1,8 +1,14 @@
 /**
- * GarryFit AI — Exercise Rep Counter State Machine
- * Tracks live pose landmarks, smooths joint angles/ratios, enforces
- * hysteresis thresholds so jitter never double-counts, and records
- * per-rep duration and form quality score (0-100).
+ * GarryFit AI — High-Accuracy Exercise Rep Counter State Machine
+ *
+ * Accuracy features:
+ * - Video aspect-ratio corrected joint angles (no 4:3 / 16:9 horizontal distortion)
+ * - 3-frame median spike rejector + EMA smoother
+ * - 2-consecutive-frame phase confirmation (debounce against noisy glitches)
+ * - Visibility-weighted dual-limb angle blending when both sides are visible
+ * - Posture guard for Push-Ups (ignores standing arm waves)
+ * - Front-view hip-drop backup for Squats (works side, 45°, or front-facing)
+ * - Distance-independent torso normalization for Jumping Jacks & High Knees
  */
 
 import { LM, AngleSmoother, calculateAngle, distance2D, pointVisible } from './pose.js';
@@ -10,7 +16,7 @@ import { LM, AngleSmoother, calculateAngle, distance2D, pointVisible } from './p
 export class RepCounter {
   constructor(exercise) {
     this.exercise = exercise;
-    this.smoother = new AngleSmoother(0.38);
+    this.smoother = new AngleSmoother(0.45);
     this.reset();
   }
 
@@ -28,13 +34,19 @@ export class RepCounter {
     this.currentRepStart = null;
     this.repDurations = [];
     this.repScores = [];
-    this.bestDepth = null; // min angle for down exercises, max metric for lift/jack
+    this.bestDepth = null;
     this.lastMetric = null;
     this.metricLabel = this.exercise.primaryMetric;
     this.cue = 'Step into frame to begin';
     this.goodForm = true;
     this.activeJointPoint = null;
     this.lastCountedAt = 0;
+
+    // Multi-frame debounce counters & adaptive squat baseline
+    this.holdFrames = 0;
+    this.squatBaselineRatio = null;
+    this.squatDropSmoother = new AngleSmoother(0.45);
+    this.smoother.reset();
   }
 
   /**
@@ -53,10 +65,13 @@ export class RepCounter {
 
   /**
    * Process one frame of MediaPipe pose landmarks.
-   * Returns { counted, count, phase, metricText, cue, goodForm, anglePoint }
+   * `aspect` should be `video.videoWidth / video.videoHeight` for true angle math.
    */
-  update(landmarks, nowMs = performance.now()) {
+  update(landmarks, nowMs = performance.now(), aspect = 1) {
+    const safeAspect = Number.isFinite(aspect) && aspect > 0.3 && aspect < 3.5 ? aspect : 1;
+
     if (!landmarks || landmarks.length < 29) {
+      this.holdFrames = 0;
       return {
         counted: false,
         count: this.count,
@@ -72,13 +87,13 @@ export class RepCounter {
     const mode = this.exercise.trackingMode;
 
     if (mode === 'jumping_jack') {
-      counted = this._processJumpingJack(landmarks, nowMs);
+      counted = this._processJumpingJack(landmarks, nowMs, safeAspect);
     } else if (mode === 'high_knee') {
-      counted = this._processHighKnee(landmarks, nowMs);
+      counted = this._processHighKnee(landmarks, nowMs, safeAspect);
     } else if (mode === 'shoulder_press') {
-      counted = this._processShoulderPress(landmarks, nowMs);
+      counted = this._processShoulderPress(landmarks, nowMs, safeAspect);
     } else {
-      counted = this._processAngleExercise(landmarks, nowMs);
+      counted = this._processAngleExercise(landmarks, nowMs, safeAspect);
     }
 
     const metricText =
@@ -101,24 +116,58 @@ export class RepCounter {
     };
   }
 
-  _pickBestSide(landmarks, aIdxL, bIdxL, cIdxL, aIdxR, bIdxR, cIdxR) {
-    const lVis =
-      (landmarks[aIdxL]?.visibility ?? 0) +
-      (landmarks[bIdxL]?.visibility ?? 0) +
-      (landmarks[cIdxL]?.visibility ?? 0);
-    const rVis =
-      (landmarks[aIdxR]?.visibility ?? 0) +
-      (landmarks[bIdxR]?.visibility ?? 0) +
-      (landmarks[cIdxR]?.visibility ?? 0);
+  /**
+   * Returns visibility-weighted average angle across left & right limbs when both are
+   * clearly visible, or the single clearly visible side. Prevents noisy half-occluded bias.
+   */
+  _blendedLimbAngle(landmarks, lA, lB, lC, rA, rB, rC, aspect, minVis = 0.48) {
+    const la = landmarks[lA], lb = landmarks[lB], lc = landmarks[lC];
+    const ra = landmarks[rA], rb = landmarks[rB], rc = landmarks[rC];
 
-    if (lVis >= rVis) {
-      return { a: landmarks[aIdxL], b: landmarks[bIdxL], c: landmarks[cIdxL] };
+    const lOk = pointVisible(la, minVis) && pointVisible(lb, minVis) && pointVisible(lc, minVis);
+    const rOk = pointVisible(ra, minVis) && pointVisible(rb, minVis) && pointVisible(rc, minVis);
+
+    if (!lOk && !rOk) return null;
+
+    const lVis = lOk ? ((la.visibility ?? 0.8) + (lb.visibility ?? 0.8) + (lc.visibility ?? 0.8)) / 3 : 0;
+    const rVis = rOk ? ((ra.visibility ?? 0.8) + (rb.visibility ?? 0.8) + (rc.visibility ?? 0.8)) / 3 : 0;
+
+    if (lOk && rOk) {
+      const angL = calculateAngle(la, lb, lc, aspect);
+      const angR = calculateAngle(ra, rb, rc, aspect);
+      const total = Math.max(0.01, lVis + rVis);
+      return {
+        angle: (angL * lVis + angR * rVis) / total,
+        a: lVis >= rVis ? la : ra,
+        b: lVis >= rVis ? lb : rb,
+        c: lVis >= rVis ? lc : rc
+      };
     }
-    return { a: landmarks[aIdxR], b: landmarks[bIdxR], c: landmarks[cIdxR] };
+
+    if (lOk) {
+      return { angle: calculateAngle(la, lb, lc, aspect), a: la, b: lb, c: lc };
+    }
+    return { angle: calculateAngle(ra, rb, rc, aspect), a: ra, b: rb, c: rc };
+  }
+
+  /**
+   * Confirm a threshold transition only after `needed` consecutive matching frames.
+   */
+  _confirm(condition, needed = 2) {
+    if (condition) {
+      this.holdFrames += 1;
+      if (this.holdFrames >= needed) {
+        this.holdFrames = 0;
+        return true;
+      }
+      return false;
+    }
+    this.holdFrames = 0;
+    return false;
   }
 
   _recordRep(nowMs, qualityScore) {
-    const minCooldown = this.exercise.id === 'high_knees' || this.exercise.id === 'jumping_jacks' ? 320 : 500;
+    const minCooldown = this.exercise.id === 'high_knees' || this.exercise.id === 'jumping_jacks' ? 320 : 520;
     if (nowMs - this.lastCountedAt < minCooldown) return false;
 
     const repDur = this.currentRepStart
@@ -137,48 +186,130 @@ export class RepCounter {
     return true;
   }
 
-  _processAngleExercise(landmarks, nowMs) {
-    const id = this.exercise.id;
-    let side = null;
-    let rawAngle = null;
+  /**
+   * Checks whether the body is roughly horizontal (plank/push-up) vs standing tall.
+   * Accepts both side-view planks AND angled/front push-ups (where shoulder & hip Y are close).
+   */
+  _isPushupPosture(landmarks, aspect) {
+    const ls = landmarks[LM.LEFT_SHOULDER];
+    const rs = landmarks[LM.RIGHT_SHOULDER];
+    const lh = landmarks[LM.LEFT_HIP];
+    const rh = landmarks[LM.RIGHT_HIP];
+    if (!pointVisible(ls, 0.35) && !pointVisible(rs, 0.35)) return true;
+    if (!pointVisible(lh, 0.35) && !pointVisible(rh, 0.35)) return true;
 
-    if (id === 'pushups' || id === 'bicep_curls') {
-      side = this._pickBestSide(
+    const sOkL = pointVisible(ls, 0.35), sOkR = pointVisible(rs, 0.35);
+    const hOkL = pointVisible(lh, 0.35), hOkR = pointVisible(rh, 0.35);
+    const sX = sOkL && sOkR ? (ls.x + rs.x) / 2 : sOkL ? ls.x : rs.x;
+    const sY = sOkL && sOkR ? (ls.y + rs.y) / 2 : sOkL ? ls.y : rs.y;
+    const hX = hOkL && hOkR ? (lh.x + rh.x) / 2 : hOkL ? lh.x : rh.x;
+    const hY = hOkL && hOkR ? (lh.y + rh.y) / 2 : hOkL ? lh.y : rh.y;
+
+    const dx = Math.abs(sX - hX) * aspect;
+    const dy = Math.abs(sY - hY);
+    // Reject only clearly upright standing postures (vertical torso significantly taller than wide)
+    return !(dy > dx * 1.45 && dy > 0.14);
+  }
+
+  _processAngleExercise(landmarks, nowMs, aspect) {
+    const id = this.exercise.id;
+    let limb = null;
+    let rawAngle = null;
+    let frontSquatDrop = false;
+
+    if (id === 'pushups') {
+      if (!this._isPushupPosture(landmarks, aspect)) {
+        this.holdFrames = 0;
+        this.goodForm = false;
+        this.cue = 'Get into plank position to start';
+        return false;
+      }
+      limb = this._blendedLimbAngle(
         landmarks,
         LM.LEFT_SHOULDER, LM.LEFT_ELBOW, LM.LEFT_WRIST,
-        LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, LM.RIGHT_WRIST
+        LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, LM.RIGHT_WRIST,
+        aspect,
+        0.48
       );
-      if (!pointVisible(side.a, 0.35) || !pointVisible(side.b, 0.35) || !pointVisible(side.c, 0.35)) {
+      if (!limb) {
+        this.holdFrames = 0;
         this.cue = 'Keep shoulder, elbow & wrist visible';
         this.goodForm = false;
         return false;
       }
-      rawAngle = calculateAngle(side.a, side.b, side.c);
+      rawAngle = limb.angle;
+    } else if (id === 'bicep_curls') {
+      limb = this._blendedLimbAngle(
+        landmarks,
+        LM.LEFT_SHOULDER, LM.LEFT_ELBOW, LM.LEFT_WRIST,
+        LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, LM.RIGHT_WRIST,
+        aspect,
+        0.5
+      );
+      if (!limb) {
+        this.holdFrames = 0;
+        this.cue = 'Keep elbows & wrists clearly visible';
+        this.goodForm = false;
+        return false;
+      }
+      rawAngle = limb.angle;
     } else if (id === 'squats') {
-      side = this._pickBestSide(
+      limb = this._blendedLimbAngle(
         landmarks,
         LM.LEFT_HIP, LM.LEFT_KNEE, LM.LEFT_ANKLE,
-        LM.RIGHT_HIP, LM.RIGHT_KNEE, LM.RIGHT_ANKLE
+        LM.RIGHT_HIP, LM.RIGHT_KNEE, LM.RIGHT_ANKLE,
+        aspect,
+        0.46
       );
-      if (!pointVisible(side.a, 0.35) || !pointVisible(side.b, 0.35) || !pointVisible(side.c, 0.35)) {
+      if (!limb) {
+        this.holdFrames = 0;
         this.cue = 'Step back so hips, knees & ankles show';
         this.goodForm = false;
         return false;
       }
-      rawAngle = calculateAngle(side.a, side.b, side.c);
+      rawAngle = limb.angle;
+
+      // Front-view backup: measure hip-to-knee vertical compression normalized by torso length
+      const lh = landmarks[LM.LEFT_HIP], rh = landmarks[LM.RIGHT_HIP];
+      const lk = landmarks[LM.LEFT_KNEE], rk = landmarks[LM.RIGHT_KNEE];
+      const ls = landmarks[LM.LEFT_SHOULDER], rs = landmarks[LM.RIGHT_SHOULDER];
+      if (pointVisible(lh, 0.45) && pointVisible(rh, 0.45) && pointVisible(lk, 0.45) && pointVisible(rk, 0.45) && pointVisible(ls, 0.4) && pointVisible(rs, 0.4)) {
+        const avgSY = (ls.y + rs.y) / 2;
+        const avgHY = (lh.y + rh.y) / 2;
+        const avgKY = (lk.y + rk.y) / 2;
+        const torsoLen = Math.max(0.09, Math.abs(avgHY - avgSY));
+        const ratio = this.squatDropSmoother.update(Math.max(0, avgKY - avgHY) / torsoLen);
+        if (ratio !== null) {
+          if (this.squatBaselineRatio === null || (this.phase === 'UP' && rawAngle > 152 && ratio > this.squatBaselineRatio)) {
+            this.squatBaselineRatio = this.squatBaselineRatio === null ? ratio : this.squatBaselineRatio * 0.9 + ratio * 0.1;
+          }
+          if (this.squatBaselineRatio > 0.45 && ratio < this.squatBaselineRatio * 0.56) {
+            frontSquatDrop = true;
+          }
+        }
+      }
     } else if (id === 'lunges') {
-      const leftA = calculateAngle(landmarks[LM.LEFT_HIP], landmarks[LM.LEFT_KNEE], landmarks[LM.LEFT_ANKLE]);
-      const rightA = calculateAngle(landmarks[LM.RIGHT_HIP], landmarks[LM.RIGHT_KNEE], landmarks[LM.RIGHT_ANKLE]);
+      const lOk = pointVisible(landmarks[LM.LEFT_HIP], 0.44) && pointVisible(landmarks[LM.LEFT_KNEE], 0.44) && pointVisible(landmarks[LM.LEFT_ANKLE], 0.44);
+      const rOk = pointVisible(landmarks[LM.RIGHT_HIP], 0.44) && pointVisible(landmarks[LM.RIGHT_KNEE], 0.44) && pointVisible(landmarks[LM.RIGHT_ANKLE], 0.44);
+      const leftA = lOk ? calculateAngle(landmarks[LM.LEFT_HIP], landmarks[LM.LEFT_KNEE], landmarks[LM.LEFT_ANKLE], aspect) : null;
+      const rightA = rOk ? calculateAngle(landmarks[LM.RIGHT_HIP], landmarks[LM.RIGHT_KNEE], landmarks[LM.RIGHT_ANKLE], aspect) : null;
       if (leftA !== null && rightA !== null) {
         if (leftA <= rightA) {
           rawAngle = leftA;
-          side = { b: landmarks[LM.LEFT_KNEE] };
+          limb = { b: landmarks[LM.LEFT_KNEE] };
         } else {
           rawAngle = rightA;
-          side = { b: landmarks[LM.RIGHT_KNEE] };
+          limb = { b: landmarks[LM.RIGHT_KNEE] };
         }
+      } else if (leftA !== null) {
+        rawAngle = leftA;
+        limb = { b: landmarks[LM.LEFT_KNEE] };
+      } else if (rightA !== null) {
+        rawAngle = rightA;
+        limb = { b: landmarks[LM.RIGHT_KNEE] };
       } else {
-        this.cue = 'Keep both legs visible in frame';
+        this.holdFrames = 0;
+        this.cue = 'Keep legs visible in frame';
         this.goodForm = false;
         return false;
       }
@@ -186,7 +317,7 @@ export class RepCounter {
 
     const angle = this.smoother.update(rawAngle);
     this.lastMetric = angle;
-    this.activeJointPoint = side?.b || null;
+    this.activeJointPoint = limb?.b || null;
     if (angle === null) return false;
 
     const { downAngle, upAngle, cues } = this.exercise;
@@ -194,14 +325,15 @@ export class RepCounter {
 
     if (this.phase === 'UP') {
       this.cue = cues.down;
-      if (angle <= downAngle) {
+      const hitBottom = angle <= downAngle || (id === 'squats' && frontSquatDrop && angle <= downAngle + 28);
+      if (this._confirm(hitBottom, 2)) {
         this.phase = 'DOWN';
         this.reachedPeak = true;
         this.bestDepth = angle;
         this.cue = cues.goodDepth;
         if (!this.currentRepStart) this.currentRepStart = nowMs - 800;
       } else if (angle < upAngle - 20 && angle > downAngle + 10) {
-        this.goodForm = angle < downAngle + 30;
+        this.goodForm = angle < downAngle + 26;
         this.cue = 'Go a little lower...';
       }
       return false;
@@ -211,7 +343,7 @@ export class RepCounter {
     if (this.bestDepth === null || angle < this.bestDepth) this.bestDepth = angle;
     this.cue = cues.up;
 
-    if (angle >= upAngle && this.reachedPeak) {
+    if (this._confirm(angle >= upAngle && this.reachedPeak, 2)) {
       this.phase = 'UP';
       this.reachedPeak = false;
       const depthBonus = Math.max(0, (downAngle - (this.bestDepth ?? downAngle)) * 0.9);
@@ -224,30 +356,32 @@ export class RepCounter {
     return false;
   }
 
-  _processShoulderPress(landmarks, nowMs) {
-    const side = this._pickBestSide(
+  _processShoulderPress(landmarks, nowMs, aspect) {
+    const limb = this._blendedLimbAngle(
       landmarks,
       LM.LEFT_SHOULDER, LM.LEFT_ELBOW, LM.LEFT_WRIST,
-      LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, LM.RIGHT_WRIST
+      LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, LM.RIGHT_WRIST,
+      aspect,
+      0.5
     );
-    if (!pointVisible(side.a, 0.35) || !pointVisible(side.b, 0.35) || !pointVisible(side.c, 0.35)) {
+    if (!limb) {
+      this.holdFrames = 0;
       this.cue = 'Keep arms and shoulders visible';
       this.goodForm = false;
       return false;
     }
 
-    const rawAngle = calculateAngle(side.a, side.b, side.c);
-    const angle = this.smoother.update(rawAngle);
+    const angle = this.smoother.update(limb.angle);
     this.lastMetric = angle;
-    this.activeJointPoint = side.b;
+    this.activeJointPoint = limb.b;
     this.goodForm = true;
 
-    const wristAboveShoulder = side.c.y < side.a.y - 0.04;
+    const wristAboveShoulder = limb.c.y < limb.a.y - 0.04;
     const { downAngle, upAngle, cues } = this.exercise;
 
     if (this.phase === 'DOWN') {
       this.cue = cues.up;
-      if (angle >= upAngle && wristAboveShoulder) {
+      if (this._confirm(angle >= upAngle && wristAboveShoulder, 2)) {
         this.phase = 'UP';
         this.reachedPeak = true;
         this.bestDepth = angle;
@@ -257,10 +391,9 @@ export class RepCounter {
       return false;
     }
 
-    // phase === 'UP'
     if (this.bestDepth === null || angle > this.bestDepth) this.bestDepth = angle;
     this.cue = cues.down;
-    if (angle <= downAngle && this.reachedPeak) {
+    if (this._confirm(angle <= downAngle && this.reachedPeak, 2)) {
       this.phase = 'DOWN';
       this.reachedPeak = false;
       const extBonus = Math.max(0, ((this.bestDepth ?? upAngle) - upAngle) * 1.1);
@@ -272,39 +405,45 @@ export class RepCounter {
     return false;
   }
 
-  _processJumpingJack(landmarks, nowMs) {
+  _processJumpingJack(landmarks, nowMs, aspect) {
     const ls = landmarks[LM.LEFT_SHOULDER];
     const rs = landmarks[LM.RIGHT_SHOULDER];
+    const lh = landmarks[LM.LEFT_HIP];
+    const rh = landmarks[LM.RIGHT_HIP];
     const lw = landmarks[LM.LEFT_WRIST];
     const rw = landmarks[LM.RIGHT_WRIST];
     const la = landmarks[LM.LEFT_ANKLE];
     const ra = landmarks[LM.RIGHT_ANKLE];
 
-    if (!pointVisible(ls, 0.35) || !pointVisible(rs, 0.35) || !pointVisible(lw, 0.35) || !pointVisible(rw, 0.35)) {
+    if (!pointVisible(ls, 0.48) || !pointVisible(rs, 0.48) || !pointVisible(lw, 0.48) || !pointVisible(rw, 0.48)) {
+      this.holdFrames = 0;
       this.cue = 'Stand facing camera with full body visible';
       this.goodForm = false;
       return false;
     }
 
-    const shoulderWidth = Math.max(0.08, distance2D(ls, rs));
-    const ankleSpreadRatio = pointVisible(la, 0.3) && pointVisible(ra, 0.3)
-      ? distance2D(la, ra) / shoulderWidth
-      : 1.5;
-
     const avgShoulderY = (ls.y + rs.y) / 2;
+    const avgHipY = pointVisible(lh, 0.35) && pointVisible(rh, 0.35) ? (lh.y + rh.y) / 2 : avgShoulderY + 0.23;
+    const torsoLen = Math.max(0.1, Math.abs(avgHipY - avgShoulderY));
+
+    const shoulderWidth = Math.max(0.06, distance2D(ls, rs, aspect));
+    const ankleSpreadRatio = pointVisible(la, 0.4) && pointVisible(ra, 0.4)
+      ? distance2D(la, ra, aspect) / shoulderWidth
+      : 1.4;
+
     const avgWristY = (lw.y + rw.y) / 2;
-    // Normalized openness: 0 when arms down & feet together, ~1 when wide & arms high
-    const armOpen = Math.max(0, Math.min(1.2, (avgShoulderY + 0.16 - avgWristY) / 0.32));
-    const legOpen = Math.max(0, Math.min(1.2, (ankleSpreadRatio - 0.75) / 1.15));
-    const openness = this.smoother.update(armOpen * 0.65 + legOpen * 0.35);
+    // Distance-independent: normalized by torso length rather than hardcoded screen pixels
+    const armOpen = Math.max(0, Math.min(1.2, ((avgShoulderY + torsoLen * 0.65) - avgWristY) / (torsoLen * 1.4)));
+    const legOpen = Math.max(0, Math.min(1.2, (ankleSpreadRatio - 0.78) / 1.15));
+    const openness = this.smoother.update(armOpen * 0.68 + legOpen * 0.32);
 
     this.lastMetric = openness;
-    this.activeJointPoint = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
+    this.activeJointPoint = { x: (ls.x + rs.x) / 2, y: avgShoulderY };
     this.goodForm = true;
 
     if (this.phase === 'UP') {
       this.cue = this.exercise.cues.down;
-      if (openness >= 0.72) {
+      if (this._confirm(openness >= 0.72, 2)) {
         this.phase = 'OPEN';
         this.reachedPeak = true;
         this.bestDepth = openness;
@@ -316,7 +455,7 @@ export class RepCounter {
 
     if (this.bestDepth === null || openness > this.bestDepth) this.bestDepth = openness;
     this.cue = this.exercise.cues.up;
-    if (openness <= 0.32 && this.reachedPeak) {
+    if (this._confirm(openness <= 0.34 && this.reachedPeak, 2)) {
       this.phase = 'UP';
       this.reachedPeak = false;
       const score = 80 + Math.min(20, (this.bestDepth ?? 0.75) * 20);
@@ -327,7 +466,7 @@ export class RepCounter {
     return false;
   }
 
-  _processHighKnee(landmarks, nowMs) {
+  _processHighKnee(landmarks, nowMs, aspect) {
     const lh = landmarks[LM.LEFT_HIP];
     const rh = landmarks[LM.RIGHT_HIP];
     const lk = landmarks[LM.LEFT_KNEE];
@@ -335,26 +474,27 @@ export class RepCounter {
     const ls = landmarks[LM.LEFT_SHOULDER];
     const rs = landmarks[LM.RIGHT_SHOULDER];
 
-    if (!pointVisible(lh, 0.35) || !pointVisible(rh, 0.35) || !pointVisible(lk, 0.35) || !pointVisible(rk, 0.35)) {
+    if (!pointVisible(lh, 0.45) || !pointVisible(rh, 0.45) || !pointVisible(lk, 0.45) || !pointVisible(rk, 0.45)) {
+      this.holdFrames = 0;
       this.cue = 'Keep hips and knees in camera view';
       this.goodForm = false;
       return false;
     }
 
-    const torsoLen = Math.max(0.12, Math.abs(((lh.y + rh.y) / 2) - ((ls.y + rs.y) / 2)));
-    // Lift ratio: 0 when knee is way below hip, 1 when knee reaches hip level
-    const leftLift = 1 - Math.max(0, (lk.y - lh.y)) / (torsoLen * 0.9);
-    const rightLift = 1 - Math.max(0, (rk.y - rh.y)) / (torsoLen * 0.9);
+    const torsoLen = Math.max(0.1, Math.abs(((lh.y + rh.y) / 2) - ((ls.y + rs.y) / 2)));
+    const leftLift = 1 - Math.max(0, lk.y - lh.y) / (torsoLen * 0.9);
+    const rightLift = 1 - Math.max(0, rk.y - rh.y) / (torsoLen * 0.9);
     const maxLift = Math.max(leftLift, rightLift);
     const lift = this.smoother.update(maxLift);
 
     this.lastMetric = lift;
     this.activeJointPoint = leftLift >= rightLift ? lk : rk;
     this.goodForm = true;
+    void aspect;
 
     if (this.phase === 'UP' || this.phase === 'LOW') {
       this.cue = this.exercise.cues.down;
-      if (lift >= 0.78) {
+      if (this._confirm(lift >= 0.78, 2)) {
         this.phase = 'HIGH';
         this.reachedPeak = true;
         this.bestDepth = lift;
@@ -366,7 +506,7 @@ export class RepCounter {
 
     if (this.bestDepth === null || lift > this.bestDepth) this.bestDepth = lift;
     this.cue = this.exercise.cues.up;
-    if (lift <= 0.42 && this.reachedPeak) {
+    if (this._confirm(lift <= 0.42 && this.reachedPeak, 2)) {
       this.phase = 'LOW';
       this.reachedPeak = false;
       const score = 80 + Math.min(20, (this.bestDepth ?? 0.8) * 20);

@@ -941,9 +941,10 @@ async function startCameraTracking() {
       const landmarks = result?.landmarks?.[0] || null;
 
       const videoRect = getVideoDrawRect(width, height, video.videoWidth, video.videoHeight, state.cameraFit);
+      const videoAspect = video.videoHeight > 0 ? video.videoWidth / video.videoHeight : 1;
 
       if (!state.countdownActive) {
-        const out = state.counter.update(landmarks, nowMs);
+        const out = state.counter.update(landmarks, nowMs, videoAspect);
         drawPoseOverlay(ctx, width, height, landmarks, {
           accentColor: ex.accent,
           goodForm: out.goodForm,
