@@ -6,6 +6,7 @@ import { EXERCISES, getExerciseById, estimateCalories } from './exercises.js';
 import {
   loadPoseLandmarker,
   drawPoseOverlay,
+  getVideoDrawRect,
   generateDemoPose,
   isPoseModelCached,
   preloadPoseModelForOffline
@@ -50,6 +51,7 @@ const state = {
   // Live tracker runtime
   mode: 'idle', // 'idle' | 'camera' | 'demo' | 'manual'
   facingMode: 'user', // 'user' (front) | 'environment' (back)
+  cameraFit: 'contain', // 'contain' (uncropped widest FOV) | 'cover' (filled)
   wakeLock: null,
   deferredInstallPrompt: null,
   running: false,
@@ -381,8 +383,10 @@ function syncLiveSelectors() {
     .join('');
 
   $('#btnToggleVoice').textContent = `Voice: ${state.profile.voiceEnabled ? 'On' : 'Off'}`;
+  $('#btnToggleWide').textContent = state.cameraFit === 'contain' ? 'Wide: On' : 'Fill';
   $('#btnFlipCamera').textContent = state.facingMode === 'user' ? 'Front Cam' : 'Back Cam';
   $('#webcamVideo').classList.toggle('is-mirrored', shouldMirrorVideo());
+  $('#webcamVideo').classList.toggle('is-fill', state.cameraFit === 'cover');
   $('#liveRingCircle').style.stroke = ex.accent;
 
   if (!state.running) {
@@ -645,6 +649,35 @@ function stopLiveEngine(clearCanvas = false) {
   setAiStatus('Ready');
 }
 
+async function findWideRearCameraId() {
+  if (!navigator.mediaDevices?.enumerateDevices) return null;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+    const ultraWide = videoInputs.find((d) =>
+      /ultra|0\.5x|0\.6x|wide/i.test(d.label || '') && !/front|user/i.test(d.label || '')
+    );
+    return ultraWide ? ultraWide.deviceId : null;
+  } catch {
+    return null;
+  }
+}
+
+async function applyWidestZoom(stream) {
+  const track = stream?.getVideoTracks?.()[0];
+  if (!track || typeof track.getCapabilities !== 'function') return;
+  try {
+    const caps = track.getCapabilities();
+    const advanced = {};
+    if (caps.zoom && typeof caps.zoom.min === 'number') {
+      advanced.zoom = caps.zoom.min;
+    }
+    if (Object.keys(advanced).length > 0 && typeof track.applyConstraints === 'function') {
+      await track.applyConstraints({ advanced: [advanced] });
+    }
+  } catch { /* ignore unsupported zoom constraints */ }
+}
+
 async function startCameraTracking() {
   ensureAudio();
   stopLiveEngine(true);
@@ -662,13 +695,22 @@ async function startCameraTracking() {
   }
 
   try {
-    const mobile = isMobileDevice();
+    // Request native uncropped 4:3 sensor resolution (wider head-to-toe than cropped 16:9)
+    // and prefer ultra-wide rear lens if exposed by the phone
+    const videoConstraints = {
+      width: { ideal: 640 },
+      height: { ideal: 480 },
+      resizeMode: 'none'
+    };
+    const wideRearId = state.facingMode === 'environment' ? await findWideRearCameraId() : null;
+    if (wideRearId) {
+      videoConstraints.deviceId = { exact: wideRearId };
+    } else {
+      videoConstraints.facingMode = { ideal: state.facingMode };
+    }
+
     state.stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: state.facingMode },
-        width: { ideal: mobile ? 480 : 640 },
-        height: { ideal: mobile ? 640 : 480 }
-      },
+      video: videoConstraints,
       audio: false
     });
     if (runId !== state.cameraRunId) {
@@ -676,16 +718,33 @@ async function startCameraTracking() {
       state.stream = null;
       return;
     }
+    await applyWidestZoom(state.stream);
     const video = $('#webcamVideo');
     video.srcObject = state.stream;
     video.classList.toggle('is-mirrored', shouldMirrorVideo());
+    video.classList.toggle('is-fill', state.cameraFit === 'cover');
     await video.play();
     requestWakeLock();
   } catch (err) {
-    setAiStatus('Camera denied', 'is-warn');
-    showToast('Camera blocked. On mobile, use HTTPS or Demo Mode.');
-    console.warn(err);
-    return;
+    // Fallback to simple constraint if resizeMode / deviceId was rejected by browser
+    try {
+      state.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: state.facingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false
+      });
+      await applyWidestZoom(state.stream);
+      const video = $('#webcamVideo');
+      video.srcObject = state.stream;
+      video.classList.toggle('is-mirrored', shouldMirrorVideo());
+      video.classList.toggle('is-fill', state.cameraFit === 'cover');
+      await video.play();
+      requestWakeLock();
+    } catch (err2) {
+      setAiStatus('Camera denied', 'is-warn');
+      showToast('Camera blocked. On mobile, use HTTPS or Demo Mode.');
+      console.warn(err2 || err);
+      return;
+    }
   }
 
   $('#stageIdleOverlay').classList.add('is-hidden');
@@ -740,6 +799,8 @@ async function startCameraTracking() {
       const result = state.landmarker.detectForVideo(video, nowMs);
       const landmarks = result?.landmarks?.[0] || null;
 
+      const videoRect = getVideoDrawRect(width, height, video.videoWidth, video.videoHeight, state.cameraFit);
+
       if (!state.countdownActive) {
         const out = state.counter.update(landmarks, nowMs);
         drawPoseOverlay(ctx, width, height, landmarks, {
@@ -748,7 +809,8 @@ async function startCameraTracking() {
           angleText: out.metricText,
           anglePoint: out.anglePoint,
           mirror: shouldMirrorVideo(),
-          darkBg: false
+          darkBg: false,
+          videoRect
         });
         updateLiveHUD(out.metricText, out.phase, out.cue, out.goodForm);
         if (out.counted) onRepCounted(out.count);
@@ -757,7 +819,8 @@ async function startCameraTracking() {
           accentColor: ex.accent,
           goodForm: true,
           mirror: shouldMirrorVideo(),
-          darkBg: false
+          darkBg: false,
+          videoRect
         });
       }
     }
@@ -1250,6 +1313,13 @@ function bindEvents() {
     saveProfile(state.profile);
     $('#btnToggleVoice').textContent = `Voice: ${state.profile.voiceEnabled ? 'On' : 'Off'}`;
     showToast(`Voice coach ${state.profile.voiceEnabled ? 'enabled' : 'muted'}`);
+  });
+
+  $('#btnToggleWide').addEventListener('click', () => {
+    state.cameraFit = state.cameraFit === 'contain' ? 'cover' : 'contain';
+    $('#btnToggleWide').textContent = state.cameraFit === 'contain' ? 'Wide: On' : 'Fill';
+    $('#webcamVideo').classList.toggle('is-fill', state.cameraFit === 'cover');
+    showToast(state.cameraFit === 'contain' ? 'Wide View: Full uncropped camera' : 'Fill View: Zoomed to screen');
   });
 
   $('#btnFlipCamera').addEventListener('click', () => {

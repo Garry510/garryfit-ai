@@ -182,6 +182,28 @@ export class AngleSmoother {
 }
 
 /**
+ * Compute exact rendered rectangle of a video inside a canvas for
+ * object-fit: 'contain' (full uncropped wide view) or 'cover' (filled view).
+ */
+export function getVideoDrawRect(canvasW, canvasH, videoW, videoH, fit = 'contain') {
+  if (!videoW || !videoH || !canvasW || !canvasH) {
+    return { x: 0, y: 0, w: canvasW, h: canvasH };
+  }
+  const scale =
+    fit === 'cover'
+      ? Math.max(canvasW / videoW, canvasH / videoH)
+      : Math.min(canvasW / videoW, canvasH / videoH);
+  const w = videoW * scale;
+  const h = videoH * scale;
+  return {
+    x: (canvasW - w) / 2,
+    y: (canvasH - h) / 2,
+    w,
+    h
+  };
+}
+
+/**
  * Draw pose skeleton and optional highlighted joint angle badge on canvas.
  */
 export function drawPoseOverlay(ctx, width, height, landmarks, options = {}) {
@@ -191,7 +213,8 @@ export function drawPoseOverlay(ctx, width, height, landmarks, options = {}) {
     angleText = '',
     anglePoint = null,
     mirror = true,
-    darkBg = false
+    darkBg = false,
+    videoRect = null
   } = options;
 
   ctx.clearRect(0, 0, width, height);
@@ -228,9 +251,10 @@ export function drawPoseOverlay(ctx, width, height, landmarks, options = {}) {
 
   if (!landmarks || landmarks.length < 29) return;
 
+  const rect = videoRect || { x: 0, y: 0, w: width, h: height };
   const px = (pt) => ({
-    x: (mirror ? 1 - pt.x : pt.x) * width,
-    y: pt.y * height
+    x: rect.x + (mirror ? 1 - pt.x : pt.x) * rect.w,
+    y: rect.y + pt.y * rect.h
   });
 
   const lineColor = goodForm ? accentColor : '#f59e0b';

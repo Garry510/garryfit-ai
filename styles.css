@@ -541,6 +541,9 @@ code {
   inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: contain;
+}
+#webcamVideo.is-fill {
   object-fit: cover;
 }
 #webcamVideo.is-mirrored { transform: scaleX(-1); }
@@ -1036,13 +1039,13 @@ code {
   }
   .controls-left, .controls-right {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
   }
   .controls-right {
     grid-template-columns: 1fr 1.6fr;
   }
-  .camera-controls .btn { padding: 8px 6px; font-size: 0.8rem; }
+  .camera-controls .btn { padding: 8px 5px; font-size: 0.74rem; }
 
   .live-side-panel { order: 2; }
   .report-stats-grid, .report-extra-row, .form-grid { grid-template-columns: 1fr; }
