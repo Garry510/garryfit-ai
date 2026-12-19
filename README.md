@@ -1,14 +1,18 @@
 # GarryFit AI — Offline-Ready Mobile PWA Exercise Counter
 
+<p align="center">
+  <img src="./icons/logo-full.svg" alt="GarryFit AI Logo" width="280" />
+</p>
+
 A lightweight, installable **Progressive Web App (PWA)** that tracks **7 simple exercises live via phone or laptop camera**, supports **Temp / Guest profiles** with isolated daily progress, works **offline**, and generates instant **calorie & form reports**.
 
 ## Key Features
 - **7 Exercises:** Push-Ups, Squats, Jumping Jacks, Lunges, Bicep Curls, High Knees, Shoulder Press.
 - **Custom Targets:** Set `10`, `15`, `20`, or any rep goal per exercise.
-- **Temp / Guest Profiles (No Login):**
-  - Tap the **profile chip** (top-right, starts as `Guest`) or open **Profile** tab.
-  - Create multiple temporary profiles (e.g., *Guest*, *Rahul*, *Priya*) — each keeps its own targets, day-wise logs, calorie totals, and streak completely isolated in `localStorage`.
-  - One-tap **Reset Today** or **Delete Profile** for shared devices.
+- **Fresh Temp / Personal Profiles (Per Phone, No Login):**
+  - First time anyone opens the app on their phone, a quick welcome setup lets them save **their own name, weight & daily goal** right on their phone (or tap **Continue as Guest**).
+  - Every new or Temp profile starts **100% clean from today's date onward** (`0` old/past records).
+  - Tap the **profile chip** (top-right) or open **Profile** to create/switch profiles — each device and profile keeps its own private daily targets, reps, calories & streak offline.
 - **True Offline PWA:**
   - App shell (`HTML`, `CSS`, `JS`, icons) is precached by `sw.js` — loads instantly even in Airplane Mode.
   - Demo Mode, Manual `+1 Rep`, Temp Profiles, Reports & Day-Wise Log work **100% offline**.
@@ -73,7 +77,8 @@ fitcount-ai/
 ├── .gitignore              # Keeps repo clean for GitHub
 ├── icons/
 │   ├── icon.svg
-│   └── icon-maskable.svg
+│   ├── icon-maskable.svg
+│   └── logo-full.svg       # GarryFit AI horizontal brand logo
 ├── js/
 │   ├── exercises.js        # 7 exercises & MET calorie formulas
 │   ├── pose.js             # MediaPipe Pose Landmarker + offline preloader + demo pose

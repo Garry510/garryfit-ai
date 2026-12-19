@@ -20,15 +20,9 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 13l4 4L20 5" />
-          </svg>
-        </div>
-        <div>
-          <div class="brand-title">GarryFit <span class="accent-text">AI</span></div>
-          <div class="brand-sub">Live Pose Counter · Mobile Ready</div>
-        </div>
+        <img src="./icons/logo-full.svg" alt="GarryFit AI" class="brand-logo-full" width="176" height="38" />
+        <img src="./icons/icon.svg" alt="GarryFit AI" class="brand-logo-compact" width="36" height="36" />
+        <span class="brand-title-compact">Garry<span class="accent-text">Fit</span></span>
       </div>
 
       <!-- Navigation: top tabs on desktop, native bottom tab bar on mobile -->
@@ -470,6 +464,39 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- FIRST-VISIT PERSONAL PROFILE SETUP MODAL (saved per phone/device) -->
+  <div class="modal-backdrop is-hidden" id="welcomeModal" role="dialog" aria-modal="true" aria-label="Welcome to GarryFit AI">
+    <div class="modal-card welcome-modal-card">
+      <div class="welcome-logo-wrap">
+        <img src="./icons/logo-full.svg" alt="GarryFit AI" width="240" height="52" />
+      </div>
+      <h2>Start Your Fresh Daily Tracker</h2>
+      <p class="muted small-text">
+        Your profile saves privately <strong>on this phone</strong> — no login needed. Progress starts completely fresh from <strong>today onward</strong>.
+      </p>
+      <form id="welcomeSetupForm" class="welcome-form">
+        <label class="field">
+          <span>Your Name</span>
+          <input type="text" id="welcomeName" class="text-input" placeholder="e.g. Garry, Priya, Rahul" maxlength="28" required />
+        </label>
+        <div class="form-grid-2">
+          <label class="field">
+            <span>Weight (kg)</span>
+            <input type="number" id="welcomeWeight" inputmode="decimal" class="text-input" min="30" max="220" step="0.5" value="70" />
+          </label>
+          <label class="field">
+            <span>Daily Goal (kcal)</span>
+            <input type="number" id="welcomeGoal" inputmode="numeric" class="text-input" min="20" max="3000" step="10" value="120" />
+          </label>
+        </div>
+        <div class="welcome-actions">
+          <button type="submit" class="btn btn-primary btn-lg">Save &amp; Start Today</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnWelcomeGuest">Continue as Guest</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- POST-EXERCISE REPORT MODAL -->

@@ -1,20 +1,19 @@
 /**
- * GarryFit AI — Local Storage, Temp/Guest Profiles & Day-Wise History Manager
- * Each profile (including Temporary Guest profiles) keeps its own isolated
- * targets, body stats, daily progress, workout logs, and streak — 100% offline.
+ * GarryFit AI — Local Storage, Fresh Temp/Guest Profiles & Day-Wise History Manager
+ *
+ * Key guarantees:
+ * - Every phone / browser stores its own private profiles locally (no login needed).
+ * - Every new / Temp profile starts completely EMPTY from TODAY's date onward
+ *   (no old/legacy workout history is copied into a fresh profile).
+ * - First-time visitors get a quick one-tap profile setup saved on their device.
  */
 
 import { EXERCISES, getExerciseById, estimateCalories } from './exercises.js';
 
-const LEGACY_KEYS = {
-  profile: 'fitcount_profile_v1',
-  targets: 'fitcount_targets_v1',
-  sessions: 'fitcount_sessions_v1'
-};
-
 const STORE_KEYS = {
-  profiles: 'fitcount_profiles_v2',
-  activeId: 'fitcount_active_profile_v2'
+  profiles: 'garryfit_profiles_v3',
+  activeId: 'garryfit_active_profile_v3',
+  setupDone: 'garryfit_setup_done_v3'
 };
 
 function defaultSettings(overrides = {}) {
@@ -39,7 +38,7 @@ function defaultTargets() {
 }
 
 function profileDataKey(profileId, kind) {
-  return `fitcount_u_${profileId}_${kind}_v2`;
+  return `garryfit_u_${profileId}_${kind}_v3`;
 }
 
 export function toDateKey(date = new Date()) {
@@ -59,7 +58,22 @@ export function formatDateLabel(dateKey) {
   return dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-/* ---------------- Multi-Profile / Temp Guest System ---------------- */
+/* ---------------- First-Visit Device Setup Flag ---------------- */
+export function needsFirstRunSetup() {
+  try {
+    return localStorage.getItem(STORE_KEYS.setupDone) !== '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFirstRunSetupDone() {
+  try {
+    localStorage.setItem(STORE_KEYS.setupDone, '1');
+  } catch { /* ignore */ }
+}
+
+/* ---------------- Multi-Profile / Fresh Temp Guest System ---------------- */
 function ensureInitialized() {
   let list = [];
   try {
@@ -71,48 +85,24 @@ function ensureInitialized() {
   } catch { /* ignore */ }
 
   if (list.length === 0) {
-    // Migrate legacy v1 data into default Guest (Temp) profile if present
-    let legacyProf = {};
-    let legacyTargets = null;
-    let legacySessions = null;
-    try {
-      const lp = localStorage.getItem(LEGACY_KEYS.profile);
-      if (lp) legacyProf = JSON.parse(lp) || {};
-      const lt = localStorage.getItem(LEGACY_KEYS.targets);
-      if (lt) legacyTargets = JSON.parse(lt);
-      const ls = localStorage.getItem(LEGACY_KEYS.sessions);
-      if (ls) legacySessions = JSON.parse(ls);
-    } catch { /* ignore */ }
-
+    // Always start completely clean from TODAY — never copy old legacy data
     const defaultId = 'guest_default';
-    const migratedProfile = {
+    const todayKey = toDateKey();
+    const freshProfile = {
       id: defaultId,
-      name: legacyProf.name || 'Guest',
+      name: 'Guest',
       isTemp: true,
+      startDate: todayKey,
       createdAt: new Date().toISOString(),
-      ...defaultSettings({
-        weightKg: legacyProf.weightKg ?? 70,
-        heightCm: legacyProf.heightCm ?? 172,
-        age: legacyProf.age ?? 26,
-        dailyCalorieGoal: legacyProf.dailyCalorieGoal ?? 120,
-        voiceEnabled: legacyProf.voiceEnabled ?? true,
-        soundEnabled: legacyProf.soundEnabled ?? true,
-        vibrateEnabled: legacyProf.vibrateEnabled ?? true,
-        liteMode: legacyProf.liteMode ?? true,
-        mirrorCamera: legacyProf.mirrorCamera ?? true
-      })
+      ...defaultSettings()
     };
 
-    list = [migratedProfile];
+    list = [freshProfile];
     localStorage.setItem(STORE_KEYS.profiles, JSON.stringify(list));
     localStorage.setItem(STORE_KEYS.activeId, defaultId);
-
-    if (legacyTargets) {
-      localStorage.setItem(profileDataKey(defaultId, 'targets'), JSON.stringify({ ...defaultTargets(), ...legacyTargets }));
-    }
-    if (Array.isArray(legacySessions)) {
-      localStorage.setItem(profileDataKey(defaultId, 'sessions'), JSON.stringify(legacySessions));
-    }
+    // Guarantee empty fresh logs for the default profile
+    localStorage.setItem(profileDataKey(defaultId, 'sessions'), JSON.stringify([]));
+    localStorage.setItem(profileDataKey(defaultId, 'targets'), JSON.stringify(defaultTargets()));
   }
 
   let activeId = localStorage.getItem(STORE_KEYS.activeId);
@@ -150,11 +140,13 @@ export function createTempProfile({
 } = {}) {
   const { list } = ensureInitialized();
   const id = `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const todayKey = toDateKey();
   const cleanName = (name || `Guest ${list.length + 1}`).trim().slice(0, 28);
   const newProf = {
     id,
     name: cleanName || `Guest ${list.length + 1}`,
     isTemp: Boolean(isTemp),
+    startDate: todayKey,
     createdAt: new Date().toISOString(),
     ...defaultSettings({
       weightKg: Math.max(30, Math.min(220, Number(weightKg) || 70)),
@@ -166,18 +158,23 @@ export function createTempProfile({
   list.push(newProf);
   localStorage.setItem(STORE_KEYS.profiles, JSON.stringify(list));
   localStorage.setItem(STORE_KEYS.activeId, newProf.id);
+  // Explicitly initialize empty history & fresh default targets starting today
+  localStorage.setItem(profileDataKey(newProf.id, 'sessions'), JSON.stringify([]));
+  localStorage.setItem(profileDataKey(newProf.id, 'targets'), JSON.stringify(defaultTargets()));
   return newProf;
 }
 
 export function deleteProfile(profileId) {
   const { list, activeId } = ensureInitialized();
   if (list.length <= 1) {
-    // Never leave zero profiles: wipe the only profile's sessions and reset it as fresh Guest
     const only = list[0];
-    localStorage.removeItem(profileDataKey(only.id, 'sessions'));
-    localStorage.removeItem(profileDataKey(only.id, 'targets'));
+    const todayKey = toDateKey();
+    localStorage.setItem(profileDataKey(only.id, 'sessions'), JSON.stringify([]));
+    localStorage.setItem(profileDataKey(only.id, 'targets'), JSON.stringify(defaultTargets()));
     only.name = 'Guest';
     only.isTemp = true;
+    only.startDate = todayKey;
+    only.createdAt = new Date().toISOString();
     localStorage.setItem(STORE_KEYS.profiles, JSON.stringify([only]));
     return only;
   }
@@ -204,7 +201,8 @@ export function saveProfile(profileUpdates) {
   list[idx] = {
     ...list[idx],
     ...profileUpdates,
-    id: list[idx].id
+    id: list[idx].id,
+    startDate: list[idx].startDate || toDateKey()
   };
   localStorage.setItem(STORE_KEYS.profiles, JSON.stringify(list));
   return list[idx];
@@ -348,7 +346,7 @@ export function getCurrentStreak(sessions = loadSessions()) {
 }
 
 /**
- * Optional helper so users can preview the Day-wise calendar and charts immediately.
+ * Optional helper so users can preview the 7-day chart on demand.
  */
 export function loadSampleWeekData(weightKg = 70) {
   const existing = loadSessions();

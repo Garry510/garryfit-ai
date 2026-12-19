@@ -1209,3 +1209,67 @@ code {
   .profile-chip { max-width: 108px; padding: 3px 8px 3px 4px; font-size: 0.75rem; }
   .header-streak { padding: 5px 8px; font-size: 0.75rem; }
 }
+
+/* GarryFit AI Custom Brand Logo & Welcome Setup Modal */
+.brand-logo-full {
+  display: block;
+  height: 38px;
+  width: auto;
+}
+.brand-logo-compact,
+.brand-title-compact {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .brand-logo-full { display: none; }
+  .brand-logo-compact {
+    display: block;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    flex-shrink: 0;
+  }
+  .brand-title-compact {
+    display: inline-block;
+    font-size: 1.06rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+}
+
+.welcome-modal-card {
+  max-width: 440px;
+  text-align: center;
+}
+.welcome-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.welcome-logo-wrap img {
+  width: min(250px, 100%);
+  height: auto;
+}
+.welcome-modal-card h2 {
+  font-size: 1.32rem;
+  margin-bottom: 6px;
+}
+.welcome-form {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.welcome-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}

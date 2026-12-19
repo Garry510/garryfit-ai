@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 68" role="img" aria-label="GarryFit AI">
+  <defs>
+    <linearGradient id="gfl-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f213b"/>
+      <stop offset="100%" stop-color="#060c16"/>
+    </linearGradient>
+    <linearGradient id="gfl-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="55%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="gfl-ai" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Emblem -->
+  <rect x="2" y="4" width="60" height="60" rx="16" fill="url(#gfl-bg)" stroke="rgba(148,163,184,0.22)" stroke-width="1.5"/>
+  <path d="M44.5 21.5 A17.5 17.5 0 1 0 49.5 34 L34.5 34" fill="none" stroke="url(#gfl-ring)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21.5 34.2 L26.2 34.2 L29 28.8 L32.6 39.2 L35.2 34.2" fill="none" stroke="#f8fafc" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="47.2" cy="18.2" r="3.4" fill="url(#gfl-ai)"/>
+
+  <!-- Wordmark -->
+  <text x="76" y="40" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.8" fill="#f8fafc">Garry<tspan fill="#4ade80">Fit</tspan></text>
+
+  <!-- AI Badge -->
+  <rect x="218" y="18" width="44" height="25" rx="8" fill="rgba(34,197,94,0.16)" stroke="rgba(34,197,94,0.45)" stroke-width="1.2"/>
+  <text x="240" y="36" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.8" fill="#86efac">AI</text>
+
+  <!-- Tagline -->
+  <text x="77" y="56" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10.5" font-weight="600" letter-spacing="1.2" fill="#94a3b8">LIVE AI WORKOUT COUNTER</text>
+</svg>

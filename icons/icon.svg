@@ -1,16 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="GarryFit AI Icon">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b1526"/>
-      <stop offset="100%" stop-color="#070c16"/>
+    <linearGradient id="gf-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1b31"/>
+      <stop offset="100%" stop-color="#060b14"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#22c55e"/>
+    <linearGradient id="gf-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="55%" stop-color="#22c55e"/>
       <stop offset="100%" stop-color="#0ea5e9"/>
     </linearGradient>
+    <linearGradient id="gf-glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="168" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="26"/>
-  <path d="M256 88 A168 168 0 1 1 114 344" fill="none" stroke="url(#accent)" stroke-width="26" stroke-linecap="round"/>
-  <path d="M174 268l56 56 116-124" fill="none" stroke="#f8fafc" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Outer rounded badge -->
+  <rect width="512" height="512" rx="116" fill="url(#gf-bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="108" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="4"/>
+
+  <!-- Subtle radial aura -->
+  <circle cx="256" cy="256" r="158" fill="rgba(34,197,94,0.08)"/>
+
+  <!-- Background ring track -->
+  <circle cx="256" cy="256" r="168" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="24"/>
+
+  <!-- Bold athletic G + progress arc -->
+  <path d="M362 150 A150 150 0 1 0 406 256 L278 256" fill="none" stroke="url(#gf-ring)" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Dynamic pulse lightning/rep accent inside the G -->
+  <path d="M168 258 L206 258 L228 214 L258 298 L280 258" fill="none" stroke="#f8fafc" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Energetic progress dot -->
+  <circle cx="386" cy="128" r="22" fill="url(#gf-glow)"/>
+  <circle cx="386" cy="128" r="9" fill="#060b14"/>
 </svg>

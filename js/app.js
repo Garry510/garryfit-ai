@@ -14,6 +14,8 @@ import { RepCounter } from './counter.js';
 import {
   toDateKey,
   formatDateLabel,
+  needsFirstRunSetup,
+  markFirstRunSetupDone,
   listProfiles,
   setActiveProfile,
   createTempProfile,
@@ -886,7 +888,7 @@ function renderProfileList() {
             <span class="avatar-dot">${initial}</span>
             <div class="profile-item-info">
               <strong>${p.name}</strong>
-              <span>${p.weightKg}kg · Goal ${p.dailyCalorieGoal} kcal</span>
+              <span>From ${p.startDate || toDateKey()} · ${p.weightKg}kg</span>
             </div>
           </div>
           <span class="temp-tag ${isActive ? 'active-tag' : ''}">${isActive ? 'Active' : p.isTemp ? 'Temp' : 'Saved'}</span>
@@ -920,6 +922,29 @@ function renderSettingsForm() {
 
 /* ---------------- Event Binding ---------------- */
 function bindEvents() {
+  // First-visit Welcome Profile Setup Modal
+  $('#welcomeSetupForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('#welcomeName').value.trim() || 'Guest';
+    state.profile = saveProfile({
+      name,
+      isTemp: false,
+      startDate: toDateKey(),
+      weightKg: Math.max(30, Math.min(220, Number($('#welcomeWeight').value) || 70)),
+      dailyCalorieGoal: Math.max(20, Math.min(3000, Number($('#welcomeGoal').value) || 120))
+    });
+    markFirstRunSetupDone();
+    $('#welcomeModal').classList.add('is-hidden');
+    reloadActiveProfileData();
+    showToast(`Welcome, ${name}! Tracking starts today.`);
+  });
+
+  $('#btnWelcomeGuest')?.addEventListener('click', () => {
+    markFirstRunSetupDone();
+    $('#welcomeModal').classList.add('is-hidden');
+    showToast('Tracking fresh from today as Guest');
+  });
+
   // Header quick profile switcher button
   $('#btnOpenProfileSwitch').addEventListener('click', () => switchView('settings'));
 
@@ -1310,6 +1335,13 @@ function setupPWA() {
   }
 }
 
+function maybeShowWelcomeModal() {
+  if (needsFirstRunSetup()) {
+    $('#welcomeModal')?.classList.remove('is-hidden');
+    setTimeout(() => $('#welcomeName')?.focus(), 120);
+  }
+}
+
 function init() {
   populateExerciseDropdown();
   bindEvents();
@@ -1319,6 +1351,7 @@ function init() {
   syncLiveSelectors();
   setupPWA();
   refreshOfflineAiBadge();
+  maybeShowWelcomeModal();
 }
 
 init();
