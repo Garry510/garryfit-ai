@@ -65,6 +65,9 @@ function getCoachingInsight(report) {
   if (report.completedReps === 0) {
     return 'No reps were counted yet. Try stepping back so your joints stay visible or use Demo Mode to preview.';
   }
+  if (report.targetReps === 0) {
+    return `Awesome Free Count set — ${report.completedReps} reps completed with ${report.formScore}% form quality! Tap Do Again anytime to beat your personal best.`;
+  }
   if (report.completionPct >= 100 && report.formScore >= 90) {
     return `Target crushed with ${report.formScore}% form quality! Consider bumping your next set up by 2–3 reps.`;
   }
@@ -113,16 +116,20 @@ function buildTempoChartSVG(repDurations, accentColor) {
 
 export function renderReportHTML(report, nextExercise = null) {
   const ex = getExerciseById(report.exerciseId);
-  const goalHit = report.completedReps >= report.targetReps;
+  const isFree = !report.targetReps || report.targetReps <= 0;
+  const goalHit = isFree ? report.completedReps > 0 : report.completedReps >= report.targetReps;
   const insight = getCoachingInsight(report);
   const calPerMin = report.durationSec > 0 ? ((report.calories / report.durationSec) * 60).toFixed(1) : '0.0';
   const walkMinutes = Math.max(0.1, report.calories / 4.2).toFixed(1);
+  const subtitle = isFree
+    ? `${report.completedReps} reps · Free Count (stopped by you)`
+    : `${report.completedReps} of ${report.targetReps} target reps (${report.completionPct}%)`;
 
   return `
     <div class="report-hero ${goalHit ? 'is-complete' : ''}" style="--accent:${ex.accent}">
       <div class="report-badge-row">
         <span class="pill-badge ${goalHit ? 'pill-success' : 'pill-warn'}">
-          ${goalHit ? 'Target Completed' : 'Session Saved'}
+          ${isFree ? 'Free Count Saved' : goalHit ? 'Target Completed' : 'Session Saved'}
         </span>
         <span class="pill-badge pill-muted">
           ${report.mode === 'demo' ? 'Demo Simulation' : report.mode === 'manual' ? 'Manual Count' : 'Live AI Camera'}
@@ -134,7 +141,7 @@ export function renderReportHTML(report, nextExercise = null) {
         </div>
         <div>
           <h2>${ex.name} Report</h2>
-          <p class="muted">${report.completedReps} of ${report.targetReps} target reps (${report.completionPct}%)</p>
+          <p class="muted">${subtitle}</p>
         </div>
       </div>
 

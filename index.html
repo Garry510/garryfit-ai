@@ -136,6 +136,7 @@
             <p class="muted">Adjust your reps below, then tap <strong>Start Live</strong>.</p>
           </div>
           <div class="section-header-right">
+            <button class="btn btn-secondary btn-sm" id="btnStartFreeCount" title="Count as many reps as you can until you tap Stop">∞ Free Count</button>
             <button class="btn btn-ghost btn-sm" id="btnResetTargets">Reset Defaults</button>
           </div>
         </div>
@@ -155,6 +156,7 @@
                   <div class="target-inline">
                     <span>Goal</span>
                     <input type="number" id="liveTargetInput" inputmode="numeric" min="1" max="200" value="10" class="num-input-sm" />
+                    <button type="button" class="btn-free-toggle" id="btnFreeMode" title="Free Count: no limit, press Stop when done">∞ Free</button>
                   </div>
                 </div>
                 <div class="status-pill" id="aiStatusPill">
@@ -236,7 +238,7 @@
                 </div>
                 <div class="controls-right">
                   <button class="btn btn-ghost" id="btnResetSession">Reset</button>
-                  <button class="btn btn-danger" id="btnFinishReport" disabled>Finish</button>
+                  <button class="btn btn-danger" id="btnFinishReport" disabled>Stop &amp; Report</button>
                 </div>
               </div>
             </div>
@@ -262,7 +264,7 @@
                   <strong id="liveCaloriesVal">0.0 kcal</strong>
                 </div>
                 <div>
-                  <span class="stat-label">Left</span>
+                  <span class="stat-label" id="liveRemainingLabel">Left</span>
                   <strong id="liveRemainingVal">10</strong>
                 </div>
                 <div>

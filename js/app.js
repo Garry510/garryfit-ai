@@ -50,6 +50,7 @@ const state = {
 
   // Live tracker runtime
   mode: 'idle', // 'idle' | 'camera' | 'demo' | 'manual'
+  freeMode: false, // true = unlimited open count until Stop & Report is pressed
   facingMode: 'user', // 'user' (front) | 'environment' (back)
   cameraFit: 'contain', // 'contain' (uncropped widest FOV) | 'cover' (filled)
   wakeLock: null,
@@ -371,16 +372,28 @@ function syncLiveSelectors() {
   $('#idleExerciseIcon').style.color = ex.accent;
   $('#idleExerciseIcon').style.borderColor = `${ex.accent}55`;
   $('#idleExerciseIcon').style.background = `${ex.accent}1f`;
-  $('#idleExerciseTitle').textContent = `${ex.name} — Target ${target} reps`;
+  $('#idleExerciseTitle').textContent = state.freeMode
+    ? `${ex.name} — Free Count (No Limit)`
+    : `${ex.name} — Target ${target} reps`;
   $('#idleCameraTip').textContent = ex.cameraTip;
   $('#liveCameraTip').textContent = ex.cameraTip;
 
+  const targetInput = $('#liveTargetInput');
+  const freeBtn = $('#btnFreeMode');
+  targetInput.disabled = state.freeMode;
+  if (freeBtn) {
+    freeBtn.classList.toggle('is-active', state.freeMode);
+    freeBtn.textContent = state.freeMode ? '∞ Free ON' : '∞ Free';
+  }
+
   $('#liveFormTips').innerHTML = ex.formTips.map((tip) => `<li>${tip}</li>`).join('');
-  $('#livePresetRow').innerHTML = ex.targetPresets
-    .map(
-      (n) => `<button type="button" class="preset-btn ${n === target ? 'is-active' : ''}" data-preset="${n}">${n}</button>`
-    )
-    .join('');
+  $('#livePresetRow').innerHTML =
+    `<button type="button" class="preset-btn ${state.freeMode ? 'is-active' : ''}" data-preset="free">∞ Free</button>` +
+    ex.targetPresets
+      .map(
+        (n) => `<button type="button" class="preset-btn ${!state.freeMode && n === target ? 'is-active' : ''}" data-preset="${n}">${n}</button>`
+      )
+      .join('');
 
   $('#btnToggleVoice').textContent = `Voice: ${state.profile.voiceEnabled ? 'On' : 'Off'}`;
   $('#btnToggleWide').textContent = state.cameraFit === 'contain' ? 'Wide: On' : 'Fill';
@@ -420,19 +433,29 @@ function updateLiveHUD(metricText = '', phase = '', cue = '', goodForm = true) {
   const ex = getExerciseById(state.activeExerciseId);
   const target = Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
   const count = state.counter.count;
-  const pct = Math.min(100, (count / target) * 100);
+  const isFree = state.freeMode;
+  const pct = isFree ? (count > 0 ? 100 : 0) : Math.min(100, (count / target) * 100);
 
   $('#liveRepCount').textContent = String(count);
-  $('#liveRepTarget').textContent = String(target);
+  const repSub = $('#liveRepTarget')?.parentElement;
+  if (repSub) {
+    repSub.innerHTML = isFree
+      ? `Free Count (<span id="liveRepTarget">∞</span>)`
+      : `of <span id="liveRepTarget">${target}</span> reps`;
+  }
   const hudBig = $('#hudRepBig');
   const hudTgt = $('#hudRepTarget');
+  const hudSep = hudBig?.nextElementSibling;
   if (hudBig) hudBig.textContent = String(count);
-  if (hudTgt) hudTgt.textContent = String(target);
+  if (hudSep) hudSep.textContent = isFree ? '·' : '/';
+  if (hudTgt) hudTgt.textContent = isFree ? '∞' : String(target);
   setRingProgress($('#liveRingCircle'), pct, 477.52);
 
   const cals = estimateCalories(ex, count, state.elapsedSec, state.profile.weightKg);
   $('#liveCaloriesVal').textContent = `${cals.toFixed(1)} kcal`;
-  $('#liveRemainingVal').textContent = String(Math.max(0, target - count));
+  const remLabel = $('#liveRemainingLabel');
+  if (remLabel) remLabel.textContent = isFree ? 'Mode' : 'Left';
+  $('#liveRemainingVal').textContent = isFree ? '∞ Free' : String(Math.max(0, target - count));
   const pace = count > 0 && state.elapsedSec > 0 ? `${(state.elapsedSec / count).toFixed(1)}s` : '—';
   $('#livePaceVal').textContent = pace;
 
@@ -470,7 +493,7 @@ function onRepCounted(count) {
   triggerRepFlash(count);
   updateLiveHUD();
 
-  if (count >= target) {
+  if (!state.freeMode && count >= target) {
     playCompleteChord();
     vibrate([80, 60, 140]);
     speak(`Target reached! ${count} completed. Great job!`);
@@ -925,7 +948,9 @@ function resetLiveSession() {
 
 function finishAndShowReport() {
   const ex = getExerciseById(state.activeExerciseId);
-  const targetReps = Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
+  const targetReps = state.freeMode
+    ? 0
+    : Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
   const completedReps = state.counter.count;
   const durationSec = Math.max(1, state.elapsedSec || Math.round(completedReps * 2));
   const sessionMode = state.mode === 'demo' ? 'demo' : state.mode === 'manual' ? 'manual' : 'camera';
@@ -1041,7 +1066,7 @@ function renderHistoryView() {
             ${ex.icon}
           </div>
           <div class="log-main">
-            <strong>${ex.name} · ${s.completedReps}/${s.targetReps} reps</strong>
+            <strong>${ex.name} · ${s.targetReps > 0 ? `${s.completedReps}/${s.targetReps} reps` : `${s.completedReps} reps (Free Count)`}</strong>
             <div class="log-sub">${timeStr} · ${formatDuration(s.durationSec)} · Pace ${s.avgPaceSec}s/rep · Form ${s.formScore}% · ${s.mode || 'camera'}</div>
           </div>
           <div class="log-metrics">
@@ -1242,6 +1267,12 @@ function bindEvents() {
     startDemoTracking();
   });
 
+  $('#btnStartFreeCount')?.addEventListener('click', () => {
+    state.freeMode = true;
+    switchView('live');
+    showToast('Free Count ON — do as many reps as you can, tap Stop when done!');
+  });
+
   $('#btnResetTargets').addEventListener('click', () => {
     for (const ex of EXERCISES) state.targets[ex.id] = ex.defaultTarget;
     saveTargets(state.targets);
@@ -1290,7 +1321,14 @@ function bindEvents() {
     syncLiveSelectors();
   });
 
+  $('#btnFreeMode')?.addEventListener('click', () => {
+    state.freeMode = !state.freeMode;
+    syncLiveSelectors();
+    showToast(state.freeMode ? 'Free Count ON — no limit, tap Stop when done' : 'Target Goal mode enabled');
+  });
+
   $('#liveTargetInput').addEventListener('change', (e) => {
+    state.freeMode = false;
     setExerciseTarget(state.activeExerciseId, e.target.value);
     syncLiveSelectors();
   });
@@ -1298,6 +1336,13 @@ function bindEvents() {
   $('#livePresetRow').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-preset]');
     if (!btn) return;
+    if (btn.dataset.preset === 'free') {
+      state.freeMode = true;
+      syncLiveSelectors();
+      showToast('Free Count ON — tap Stop & Report when done');
+      return;
+    }
+    state.freeMode = false;
     setExerciseTarget(state.activeExerciseId, btn.dataset.preset);
     syncLiveSelectors();
   });
