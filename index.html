@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070c16" />
+  <meta name="description" content="Lightweight mobile-first AI exercise counter for push-ups, squats, and 5 more exercises with live camera tracking, day-wise log, and instant calorie report." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FitCount AI" />
+  <title>FitCount AI — Live Exercise Counter &amp; Daily Workout Report</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 13l4 4L20 5" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">FitCount <span class="accent-text">AI</span></div>
+          <div class="brand-sub">Live Pose Counter · Mobile Ready</div>
+        </div>
+      </div>
+
+      <!-- Navigation: top tabs on desktop, native bottom tab bar on mobile -->
+      <nav class="nav-tabs" role="tablist" aria-label="Main navigation">
+        <button class="nav-tab is-active" data-view="today" role="tab" aria-selected="true">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+          <span>Today</span>
+        </button>
+        <button class="nav-tab" data-view="live" role="tab" aria-selected="false">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <span>Track</span>
+        </button>
+        <button class="nav-tab" data-view="history" role="tab" aria-selected="false">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
+          <span>Log</span>
+        </button>
+        <button class="nav-tab" data-view="settings" role="tab" aria-selected="false">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+          <span>Profile</span>
+        </button>
+      </nav>
+
+      <div class="header-right-actions">
+        <button class="profile-chip" id="btnOpenProfileSwitch" title="Switch or create Temp Profile">
+          <span class="avatar-dot" id="headerAvatarDot">G</span>
+          <span class="profile-chip-name" id="headerProfileName">Guest</span>
+        </button>
+        <button class="btn btn-install is-hidden" id="btnInstallApp" title="Install FitCount AI on your phone">
+          <span>Install</span>
+        </button>
+        <div class="header-streak" id="headerStreak" title="Consecutive active workout days">
+          <span class="streak-dot"></span>
+          <span id="streakValue">0d</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Offline Mode Indicator -->
+    <div class="offline-banner is-hidden" id="offlineBanner" role="status">
+      <span class="offline-dot"></span>
+      <span>You're offline — logs, Demo Mode &amp; Temp Profiles work offline. Cached AI camera stays available!</span>
+    </div>
+
+    <!-- Smart Mobile Install Banner (shown gently when not installed) -->
+    <div class="install-banner is-hidden" id="installBanner">
+      <div class="install-banner-text">
+        <strong>Install as Mobile App</strong>
+        <span id="installBannerHint">Add FitCount AI to your home screen for instant loading.</span>
+      </div>
+      <div class="install-banner-actions">
+        <button class="btn btn-primary btn-sm" id="btnBannerInstall">Install</button>
+        <button class="btn btn-ghost btn-sm" id="btnDismissInstall" aria-label="Dismiss install banner">✕</button>
+      </div>
+    </div>
+
+    <main class="main-content">
+      <!-- VIEW 1: TODAY / DAILY PLAN -->
+      <section id="view-today" class="view-section is-active">
+        <div class="hero-grid">
+          <div class="card hero-card">
+            <div class="hero-copy">
+              <span class="eyebrow" id="todayDateLabel">Today's Workout Plan</span>
+              <h1>Set your target.<br />Move. Let AI count it live.</h1>
+              <p class="muted">
+                Push-ups, squats, and 5 more exercises. Set 10, 15, or custom reps, prop up your phone to track live,
+                and get an instant calorie &amp; form report.
+              </p>
+              <div class="hero-actions">
+                <button class="btn btn-primary btn-lg" id="btnStartNext">Start Next Exercise</button>
+                <button class="btn btn-secondary btn-lg" id="btnQuickDemo">Try Live Demo</button>
+              </div>
+            </div>
+
+            <div class="hero-ring-wrap">
+              <svg class="progress-ring" viewBox="0 0 140 140" aria-label="Daily plan completion">
+                <circle class="ring-bg" cx="70" cy="70" r="58" />
+                <circle class="ring-fill" id="dailyRingCircle" cx="70" cy="70" r="58" />
+              </svg>
+              <div class="ring-center">
+                <strong id="dailyRingPct">0%</strong>
+                <span>Daily Goal</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="today-kpi-stack">
+            <div class="card kpi-card">
+              <span class="stat-label">Calories Burned Today</span>
+              <div class="kpi-value"><span id="todayCalories">0.0</span> <small>kcal</small></div>
+              <div class="kpi-foot" id="todayCalGoalText">Goal: 120 kcal</div>
+              <div class="mini-progress"><div id="todayCalBar" style="width:0%"></div></div>
+            </div>
+            <div class="kpi-row-2">
+              <div class="card kpi-card">
+                <span class="stat-label">Total Reps Today</span>
+                <div class="kpi-value"><span id="todayReps">0</span></div>
+                <div class="kpi-foot" id="todaySetsText">0 sets done</div>
+              </div>
+              <div class="card kpi-card">
+                <span class="stat-label">Active Time</span>
+                <div class="kpi-value"><span id="todayTime">0s</span></div>
+                <div class="kpi-foot" id="todayFormText">Avg form: —</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-header">
+          <div>
+            <h2>Daily Exercise Targets</h2>
+            <p class="muted">Adjust your reps below, then tap <strong>Start Live</strong>.</p>
+          </div>
+          <div class="section-header-right">
+            <button class="btn btn-ghost btn-sm" id="btnResetTargets">Reset Defaults</button>
+          </div>
+        </div>
+
+        <div class="exercise-grid" id="exerciseGrid"></div>
+      </section>
+
+      <!-- VIEW 2: LIVE TRACKER -->
+      <section id="view-live" class="view-section">
+        <div class="live-layout">
+          <div class="camera-column">
+            <div class="card camera-card">
+              <div class="camera-top-bar">
+                <div class="live-ex-selector">
+                  <label for="liveExerciseSelect" class="sr-only">Choose exercise</label>
+                  <select id="liveExerciseSelect" class="select-input"></select>
+                  <div class="target-inline">
+                    <span>Goal</span>
+                    <input type="number" id="liveTargetInput" inputmode="numeric" min="1" max="200" value="10" class="num-input-sm" />
+                  </div>
+                </div>
+                <div class="status-pill" id="aiStatusPill">
+                  <span class="dot"></span>
+                  <span id="aiStatusText">Ready</span>
+                </div>
+              </div>
+
+              <div class="stage-wrap" id="stageWrap">
+                <video id="webcamVideo" autoplay playsinline muted></video>
+                <canvas id="poseCanvas"></canvas>
+
+                <!-- Idle Overlay -->
+                <div class="stage-overlay" id="stageIdleOverlay">
+                  <div class="idle-card">
+                    <div class="idle-icon" id="idleExerciseIcon"></div>
+                    <h3 id="idleExerciseTitle">Push-Ups</h3>
+                    <p id="idleCameraTip" class="muted">Prop your phone vertically so your full body fits in frame.</p>
+                    <div class="idle-btn-row">
+                      <button class="btn btn-primary btn-lg" id="btnStartCamera">Start Camera</button>
+                      <button class="btn btn-secondary btn-lg" id="btnStartDemo">Demo Mode</button>
+                    </div>
+                    <p class="privacy-note">100% private &amp; lightweight — runs locally on your phone. Screen stays awake while tracking.</p>
+                  </div>
+                </div>
+
+                <!-- 3-2-1 Countdown Overlay -->
+                <div class="countdown-overlay is-hidden" id="countdownOverlay">
+                  <div class="countdown-num" id="countdownNumber">3</div>
+                  <div class="countdown-label">Get in position!</div>
+                </div>
+
+                <!-- Live Floating Badges (easy to read from across the room) -->
+                <div class="stage-hud-top is-hidden" id="stageHudTop">
+                  <div class="hud-chip" id="hudPhaseChip"><strong id="hudPhaseVal">READY</strong></div>
+                  <div class="hud-chip" id="hudMetricChip"><strong id="hudMetricVal">--</strong></div>
+                  <div class="hud-chip" id="hudTimerChip"><strong id="hudTimerVal">00:00</strong></div>
+                </div>
+
+                <!-- Big Mobile Overlay Counter (visible on small screens during active tracking) -->
+                <div class="stage-rep-badge is-hidden" id="stageRepBadge">
+                  <span class="badge-big" id="hudRepBig">0</span>
+                  <span class="badge-sep">/</span>
+                  <span class="badge-target" id="hudRepTarget">10</span>
+                </div>
+
+                <div class="stage-hud-bottom is-hidden" id="stageHudBottom">
+                  <div class="coach-banner" id="coachBanner">Step into frame to begin</div>
+                </div>
+
+                <!-- Rep Flash -->
+                <div class="rep-flash is-hidden" id="repFlash">+1</div>
+              </div>
+
+              <div class="camera-controls">
+                <div class="controls-left">
+                  <button class="btn btn-secondary" id="btnManualRep" title="Add 1 rep manually (Spacebar)">+1 Rep</button>
+                  <button class="btn btn-ghost" id="btnFlipCamera" title="Switch Front / Back camera">Flip Cam</button>
+                  <button class="btn btn-ghost" id="btnToggleVoice">Voice: On</button>
+                </div>
+                <div class="controls-right">
+                  <button class="btn btn-ghost" id="btnResetSession">Reset</button>
+                  <button class="btn btn-danger" id="btnFinishReport" disabled>Finish</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Live Counter Panel -->
+          <aside class="live-side-panel">
+            <div class="card counter-card">
+              <div class="counter-ring-box">
+                <svg class="progress-ring progress-ring-lg" viewBox="0 0 180 180">
+                  <circle class="ring-bg" cx="90" cy="90" r="76" />
+                  <circle class="ring-fill" id="liveRingCircle" cx="90" cy="90" r="76" />
+                </svg>
+                <div class="ring-center ring-center-lg">
+                  <div class="big-rep-count" id="liveRepCount">0</div>
+                  <div class="rep-target-sub">of <span id="liveRepTarget">10</span> reps</div>
+                </div>
+              </div>
+
+              <div class="live-mini-stats">
+                <div>
+                  <span class="stat-label">Calories</span>
+                  <strong id="liveCaloriesVal">0.0 kcal</strong>
+                </div>
+                <div>
+                  <span class="stat-label">Left</span>
+                  <strong id="liveRemainingVal">10</strong>
+                </div>
+                <div>
+                  <span class="stat-label">Pace</span>
+                  <strong id="livePaceVal">—</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="card tips-card">
+              <h3>Quick Target Presets</h3>
+              <div class="preset-row" id="livePresetRow"></div>
+              <hr class="divider" />
+              <h3>Form Checklist</h3>
+              <ul class="form-tip-list" id="liveFormTips"></ul>
+              <hr class="divider" />
+              <h3>Camera Framing</h3>
+              <p class="muted small-text" id="liveCameraTip"></p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 3: DAY-WISE LOG & HISTORY -->
+      <section id="view-history" class="view-section">
+        <div class="section-header">
+          <div>
+            <h2>Day-Wise Workout Log</h2>
+            <p class="muted">Tap any day to inspect completed sets, calories, and form scores.</p>
+          </div>
+          <div class="section-header-right">
+            <button class="btn btn-secondary btn-sm" id="btnLoadSample">Sample Week</button>
+            <button class="btn btn-secondary btn-sm" id="btnExportCsv">Export CSV</button>
+            <button class="btn btn-ghost btn-sm danger-text" id="btnClearHistory">Clear</button>
+          </div>
+        </div>
+
+        <div class="history-top-grid">
+          <div class="card chart-card">
+            <div class="card-head-row">
+              <div>
+                <h3>Last 7 Days</h3>
+                <p class="muted small-text">Tap a bar to view that day's report</p>
+              </div>
+              <div class="chart-toggle">
+                <button class="toggle-chip is-active" data-metric="calories">Calories</button>
+                <button class="toggle-chip" data-metric="reps">Reps</button>
+              </div>
+            </div>
+            <div id="weeklyChartContainer" class="weekly-chart"></div>
+          </div>
+
+          <div class="card summary-side-card">
+            <h3>All-Time Totals</h3>
+            <div class="all-time-grid">
+              <div class="mini-stat-box">
+                <span class="stat-label">Workouts</span>
+                <strong id="allTimeSessions">0</strong>
+              </div>
+              <div class="mini-stat-box">
+                <span class="stat-label">Total Reps</span>
+                <strong id="allTimeReps">0</strong>
+              </div>
+              <div class="mini-stat-box">
+                <span class="stat-label">Burned</span>
+                <strong id="allTimeCalories">0 kcal</strong>
+              </div>
+              <div class="mini-stat-box">
+                <span class="stat-label">Streak</span>
+                <strong id="allTimeStreak">0 days</strong>
+              </div>
+            </div>
+            <div class="date-picker-box">
+              <label for="historyDatePicker" class="stat-label">Jump to Date</label>
+              <input type="date" id="historyDatePicker" class="text-input" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card selected-day-card">
+          <div class="card-head-row">
+            <div>
+              <h3 id="selectedDayTitle">Today</h3>
+              <p class="muted small-text" id="selectedDaySummaryLine">0 reps · 0 kcal · 0s</p>
+            </div>
+          </div>
+          <div id="selectedDayLogList" class="session-log-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: PROFILE & SETTINGS -->
+      <section id="view-settings" class="view-section">
+        <!-- Temp / Guest Profiles Manager -->
+        <div class="card profiles-card">
+          <div class="card-head-row">
+            <div>
+              <h2>Temp &amp; Daily Profiles</h2>
+              <p class="muted small-text">No account needed. Switch users on one phone — each profile keeps its own daily targets, reps, calories &amp; streak offline.</p>
+            </div>
+            <div class="section-header-right">
+              <button type="button" class="btn btn-primary btn-sm" id="btnNewTempProfile">+ New Temp Profile</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnResetTodayProgress">Reset Today</button>
+            </div>
+          </div>
+
+          <div class="profile-list" id="profileList"></div>
+
+          <!-- Quick New Temp Profile Inline Form -->
+          <form id="newProfileForm" class="new-profile-form is-hidden">
+            <div class="form-grid-inline">
+              <label class="field">
+                <span>Name (Temp / Guest)</span>
+                <input type="text" id="newProfName" class="text-input" placeholder="e.g. Rahul, Priya, Guest 2" maxlength="28" required />
+              </label>
+              <label class="field">
+                <span>Weight (kg)</span>
+                <input type="number" id="newProfWeight" inputmode="decimal" class="text-input" min="30" max="220" step="0.5" value="70" />
+              </label>
+              <label class="field">
+                <span>Daily Goal (kcal)</span>
+                <input type="number" id="newProfGoal" inputmode="numeric" class="text-input" min="20" max="3000" step="10" value="120" />
+              </label>
+            </div>
+            <div class="new-profile-actions">
+              <label class="switch-row compact-switch">
+                <input type="checkbox" id="newProfIsTemp" checked />
+                <span>Mark as Temporary (Guest) profile</span>
+              </label>
+              <div class="btn-group-inline">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnCancelNewProfile">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm">Create &amp; Switch</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="settings-grid">
+          <div class="card settings-card">
+            <h2>Active Profile Settings</h2>
+            <p class="muted">Editing <strong id="editingProfileLabel">Guest</strong> — used for personalized calories burned (MET formula) and heart-rate zone.</p>
+            <form id="profileForm" class="form-grid">
+              <label class="field">
+                <span>Display Name</span>
+                <input type="text" id="profName" class="text-input" placeholder="Athlete" />
+              </label>
+              <label class="field">
+                <span>Weight (kg)</span>
+                <input type="number" id="profWeight" inputmode="decimal" class="text-input" min="30" max="220" step="0.5" />
+              </label>
+              <label class="field">
+                <span>Height (cm)</span>
+                <input type="number" id="profHeight" inputmode="numeric" class="text-input" min="100" max="240" />
+              </label>
+              <label class="field">
+                <span>Age (years)</span>
+                <input type="number" id="profAge" inputmode="numeric" class="text-input" min="10" max="100" />
+              </label>
+              <label class="field field-full">
+                <span>Daily Calorie Burn Goal (kcal)</span>
+                <input type="number" id="profCalGoal" inputmode="numeric" class="text-input" min="20" max="3000" step="10" />
+              </label>
+
+              <div class="toggle-list field-full">
+                <label class="switch-row">
+                  <span>Voice Coach (speaks rep count aloud)</span>
+                  <input type="checkbox" id="profVoice" />
+                </label>
+                <label class="switch-row">
+                  <span>Sound Beeps (audio chime per rep)</span>
+                  <input type="checkbox" id="profSound" />
+                </label>
+                <label class="switch-row">
+                  <span>Vibration Feedback (mobile haptic buzz)</span>
+                  <input type="checkbox" id="profVibrate" />
+                </label>
+                <label class="switch-row">
+                  <span>Lite Mobile Mode (lower FPS for cool battery)</span>
+                  <input type="checkbox" id="profLiteMode" />
+                </label>
+                <label class="switch-row">
+                  <span>Mirror Front Camera (selfie view)</span>
+                  <input type="checkbox" id="profMirror" />
+                </label>
+              </div>
+
+              <div class="field-full form-actions">
+                <button type="submit" class="btn btn-primary">Save Profile</button>
+                <button type="button" class="btn btn-danger btn-sm" id="btnDeleteActiveProfile">Delete Profile</button>
+                <span class="save-msg" id="profileSaveMsg"></span>
+              </div>
+            </form>
+          </div>
+
+          <div class="card how-it-works-card">
+            <h2>Offline AI &amp; Mobile Setup</h2>
+            <div class="offline-box">
+              <div>
+                <strong>Offline AI Status: <span id="offlineAiBadge" class="status-tag-inline">Checking...</span></strong>
+                <p class="muted small-text">Download once on Wi-Fi so live webcam tracking works even in Airplane Mode.</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCacheOfflineModel">Save AI for Offline</button>
+            </div>
+            <ol class="steps-list">
+              <li>
+                <strong>Push to GitHub &amp; Deploy to Netlify</strong>
+                <p>Both GitHub→Netlify and Netlify Drop give free <code>https://</code> links required for phone cameras and PWA install.</p>
+              </li>
+              <li>
+                <strong>Install to Home Screen</strong>
+                <p>Android Chrome: tap <strong>Install</strong>. iPhone Safari: tap <strong>Share → Add to Home Screen</strong>.</p>
+              </li>
+              <li>
+                <strong>100% Offline Ready</strong>
+                <p>Temp Profiles, targets, day-wise logs, reports, Demo Mode &amp; Manual Count work offline immediately; cached AI camera works offline too.</p>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- POST-EXERCISE REPORT MODAL -->
+  <div class="modal-backdrop is-hidden" id="reportModal" role="dialog" aria-modal="true" aria-label="Workout Report">
+    <div class="modal-card">
+      <button class="modal-close" id="btnCloseReportModal" aria-label="Close report">×</button>
+      <div id="reportModalContent"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast is-hidden" id="toastMsg"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1324 @@
+/**
+ * FitCount AI — Main Application Controller
+ */
+
+import { EXERCISES, getExerciseById, estimateCalories } from './exercises.js';
+import {
+  loadPoseLandmarker,
+  drawPoseOverlay,
+  generateDemoPose,
+  isPoseModelCached,
+  preloadPoseModelForOffline
+} from './pose.js';
+import { RepCounter } from './counter.js';
+import {
+  toDateKey,
+  formatDateLabel,
+  listProfiles,
+  setActiveProfile,
+  createTempProfile,
+  deleteProfile,
+  loadProfile,
+  saveProfile,
+  loadTargets,
+  saveTargets,
+  loadSessions,
+  addSession,
+  deleteSession,
+  clearTodaySessions,
+  clearAllSessions,
+  getDaySummary,
+  getRecentDays,
+  getCurrentStreak,
+  loadSampleWeekData,
+  exportSessionsToCSV
+} from './storage.js';
+import { buildSessionReport, renderReportHTML, formatDuration } from './report.js';
+
+// App state
+const state = {
+  view: 'today',
+  profile: loadProfile(),
+  targets: loadTargets(),
+  sessions: loadSessions(),
+  activeExerciseId: EXERCISES[0].id,
+  selectedHistoryDate: toDateKey(),
+  chartMetric: 'calories',
+
+  // Live tracker runtime
+  mode: 'idle', // 'idle' | 'camera' | 'demo' | 'manual'
+  facingMode: 'user', // 'user' (front) | 'environment' (back)
+  wakeLock: null,
+  deferredInstallPrompt: null,
+  running: false,
+  countdownActive: false,
+  counter: new RepCounter(EXERCISES[0]),
+  stream: null,
+  landmarker: null,
+  rafId: null,
+  timerInterval: null,
+  sessionStartMs: 0,
+  elapsedSec: 0,
+  demoPhaseStartMs: 0,
+  lastVideoTime: -1,
+  lastDetectMs: 0,
+  audioCtx: null
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* ---------------- Audio & Voice Coach ---------------- */
+function ensureAudio() {
+  if (!state.audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) state.audioCtx = new AudioCtx();
+  }
+  if (state.audioCtx && state.audioCtx.state === 'suspended') {
+    state.audioCtx.resume().catch(() => {});
+  }
+}
+
+function playTone(freq = 660, duration = 0.09, type = 'sine', gainVal = 0.14) {
+  if (!state.profile.soundEnabled) return;
+  try {
+    ensureAudio();
+    if (!state.audioCtx) return;
+    const osc = state.audioCtx.createOscillator();
+    const gain = state.audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.value = gainVal;
+    osc.connect(gain);
+    gain.connect(state.audioCtx.destination);
+    const now = state.audioCtx.currentTime;
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.start(now);
+    osc.stop(now + duration);
+  } catch { /* ignore */ }
+}
+
+function playCompleteChord() {
+  playTone(523.25, 0.18, 'triangle', 0.15);
+  setTimeout(() => playTone(659.25, 0.18, 'triangle', 0.15), 110);
+  setTimeout(() => playTone(783.99, 0.35, 'triangle', 0.16), 220);
+}
+
+function speak(text, force = false) {
+  if (!state.profile.voiceEnabled && !force) return;
+  if (!('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.08;
+    utter.pitch = 1.0;
+    utter.volume = 0.95;
+    window.speechSynthesis.speak(utter);
+  } catch { /* ignore */ }
+}
+
+function showToast(msg) {
+  const el = $('#toastMsg');
+  el.textContent = msg;
+  el.classList.remove('is-hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add('is-hidden'), 2600);
+}
+
+/* ---------------- Navigation ---------------- */
+function switchView(viewName) {
+  if (state.view === 'live' && viewName !== 'live' && state.running) {
+    stopLiveEngine(true);
+  }
+  state.view = viewName;
+  $$('.nav-tab').forEach((btn) => {
+    const active = btn.dataset.view === viewName;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  $$('.view-section').forEach((sec) => {
+    sec.classList.toggle('is-active', sec.id === `view-${viewName}`);
+  });
+
+  if (viewName === 'today') renderTodayView();
+  if (viewName === 'live') syncLiveSelectors();
+  if (viewName === 'history') renderHistoryView();
+  if (viewName === 'settings') renderSettingsForm();
+}
+
+/* ---------------- Header & Ring Helpers ---------------- */
+function setRingProgress(circleEl, pct, circumference) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const offset = circumference - (clamped / 100) * circumference;
+  circleEl.style.strokeDashoffset = String(offset);
+}
+
+function vibrate(pattern) {
+  if (!state.profile.vibrateEnabled) return;
+  try {
+    if (typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
+  } catch { /* ignore */ }
+}
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !state.wakeLock) {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+      state.wakeLock.addEventListener('release', () => {
+        state.wakeLock = null;
+      });
+    }
+  } catch { /* ignore unsupported or blocked wake lock */ }
+}
+
+function releaseWakeLock() {
+  try {
+    if (state.wakeLock) {
+      state.wakeLock.release().catch(() => {});
+      state.wakeLock = null;
+    }
+  } catch { /* ignore */ }
+}
+
+function isMobileDevice() {
+  return window.matchMedia('(max-width: 768px)').matches ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+function shouldMirrorVideo() {
+  return state.facingMode === 'user' && Boolean(state.profile.mirrorCamera);
+}
+
+function updateStreakBadge() {
+  const streak = getCurrentStreak(state.sessions);
+  const el = $('#streakValue');
+  if (el) el.textContent = isMobileDevice() ? `${streak}d` : `${streak} day${streak === 1 ? '' : 's'}`;
+  updateHeaderProfileChip();
+}
+
+function updateHeaderProfileChip() {
+  const name = state.profile?.name || 'Guest';
+  const nameEl = $('#headerProfileName');
+  const dotEl = $('#headerAvatarDot');
+  if (nameEl) nameEl.textContent = name;
+  if (dotEl) dotEl.textContent = (name.trim()[0] || 'G').toUpperCase();
+}
+
+function reloadActiveProfileData() {
+  if (state.running) stopLiveEngine(true);
+  state.profile = loadProfile();
+  state.targets = loadTargets();
+  state.sessions = loadSessions();
+  state.selectedHistoryDate = toDateKey();
+  updateHeaderProfileChip();
+  renderTodayView();
+  syncLiveSelectors();
+  if (state.view === 'history') renderHistoryView();
+  if (state.view === 'settings') renderSettingsForm();
+}
+
+function updateOnlineBanner() {
+  const banner = $('#offlineBanner');
+  if (!banner) return;
+  banner.classList.toggle('is-hidden', navigator.onLine);
+}
+
+async function refreshOfflineAiBadge() {
+  const badge = $('#offlineAiBadge');
+  const btn = $('#btnCacheOfflineModel');
+  if (!badge) return;
+  const cached = await isPoseModelCached();
+  if (cached) {
+    badge.textContent = 'Ready Offline';
+    badge.classList.add('is-ready');
+    if (btn) btn.textContent = 'Cached ✓';
+  } else {
+    badge.textContent = navigator.onLine ? 'Not cached yet' : 'Offline (Demo/Tap OK)';
+    badge.classList.remove('is-ready');
+    if (btn) btn.textContent = 'Save AI for Offline';
+  }
+}
+
+/* ---------------- View 1: Today Plan ---------------- */
+function renderTodayView() {
+  state.sessions = loadSessions();
+  const todayKey = toDateKey();
+  const summary = getDaySummary(todayKey, state.sessions);
+  updateStreakBadge();
+
+  $('#todayDateLabel').textContent = `Today's Workout Plan · ${new Date().toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric'
+  })}`;
+
+  // Exercise completion calculation
+  let totalTarget = 0;
+  let totalDoneCapped = 0;
+  for (const ex of EXERCISES) {
+    const target = Number(state.targets[ex.id] || ex.defaultTarget);
+    const done = summary.byExercise[ex.id] || 0;
+    totalTarget += target;
+    totalDoneCapped += Math.min(target, done);
+  }
+  const overallPct = totalTarget > 0 ? Math.round((totalDoneCapped / totalTarget) * 100) : 0;
+
+  $('#dailyRingPct').textContent = `${overallPct}%`;
+  setRingProgress($('#dailyRingCircle'), overallPct, 364.42);
+
+  $('#todayCalories').textContent = summary.totalCalories.toFixed(1);
+  $('#todayCalGoalText').textContent = `Goal: ${state.profile.dailyCalorieGoal} kcal`;
+  const calPct = Math.min(100, (summary.totalCalories / Math.max(1, state.profile.dailyCalorieGoal)) * 100);
+  $('#todayCalBar').style.width = `${calPct}%`;
+
+  $('#todayReps').textContent = String(summary.totalReps);
+  $('#todaySetsText').textContent = `${summary.sessionCount} set${summary.sessionCount === 1 ? '' : 's'} done`;
+  $('#todayTime').textContent = formatDuration(summary.totalDurationSec);
+  $('#todayFormText').textContent = summary.avgFormScore ? `Avg form: ${summary.avgFormScore}%` : 'Avg form: —';
+
+  const grid = $('#exerciseGrid');
+  grid.innerHTML = EXERCISES.map((ex) => {
+    const target = Number(state.targets[ex.id] || ex.defaultTarget);
+    const done = summary.byExercise[ex.id] || 0;
+    const isDone = done >= target;
+    const pct = Math.min(100, Math.round((done / Math.max(1, target)) * 100));
+    const estCal = estimateCalories(ex, target, target * 2.4, state.profile.weightKg);
+
+    return `
+      <article class="card ex-card ${isDone ? 'is-done' : ''}" style="--accent:${ex.accent}">
+        <div class="ex-card-top">
+          <div class="ex-title-group">
+            <div class="ex-icon" style="color:${ex.accent};border-color:${ex.accent}44;background:${ex.accent}18">
+              ${ex.icon}
+            </div>
+            <div>
+              <h3>${ex.name}</h3>
+              <div class="ex-meta">${ex.category} · ${ex.difficulty} · MET ${ex.met}</div>
+            </div>
+          </div>
+          <span class="ex-status-tag ${isDone ? 'done' : ''}">${isDone ? 'Done' : `${done}/${target}`}</span>
+        </div>
+
+        <div class="ex-target-row">
+          <div>
+            <span class="stat-label">Target Reps</span>
+            <div class="ex-est-cal">~${estCal.toFixed(1)} kcal</div>
+          </div>
+          <div class="stepper">
+            <button type="button" data-step="-5" data-ex="${ex.id}" title="Decrease target">−</button>
+            <input type="number" min="1" max="200" value="${target}" data-target-input="${ex.id}" aria-label="${ex.name} target reps" />
+            <button type="button" data-step="5" data-ex="${ex.id}" title="Increase target">+</button>
+          </div>
+        </div>
+
+        <div class="ex-prog-wrap">
+          <div class="ex-prog-labels">
+            <span>Today's Progress</span>
+            <strong>${pct}%</strong>
+          </div>
+          <div class="ex-prog-track">
+            <div class="ex-prog-fill" style="width:${pct}%;background:${ex.accent}"></div>
+          </div>
+        </div>
+
+        <div class="ex-muscles">
+          ${ex.muscles.map((m) => `<span class="muscle-chip">${m}</span>`).join('')}
+        </div>
+
+        <div class="ex-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-start-ex="${ex.id}">Start Live</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-demo-ex="${ex.id}">Demo</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+function setExerciseTarget(exId, value) {
+  const clean = Math.max(1, Math.min(200, Math.round(Number(value) || 10)));
+  state.targets[exId] = clean;
+  saveTargets(state.targets);
+  if (state.activeExerciseId === exId) {
+    $('#liveTargetInput').value = String(clean);
+    $('#liveRepTarget').textContent = String(clean);
+    updateLiveHUD();
+  }
+}
+
+/* ---------------- View 2: Live Tracker ---------------- */
+function populateExerciseDropdown() {
+  const select = $('#liveExerciseSelect');
+  select.innerHTML = EXERCISES.map(
+    (ex) => `<option value="${ex.id}">${ex.name} (${ex.category})</option>`
+  ).join('');
+}
+
+function syncLiveSelectors() {
+  const ex = getExerciseById(state.activeExerciseId);
+  const target = Number(state.targets[ex.id] || ex.defaultTarget);
+  $('#liveExerciseSelect').value = ex.id;
+  $('#liveTargetInput').value = String(target);
+  $('#liveRepTarget').textContent = String(target);
+
+  $('#idleExerciseIcon').innerHTML = ex.icon;
+  $('#idleExerciseIcon').style.color = ex.accent;
+  $('#idleExerciseIcon').style.borderColor = `${ex.accent}55`;
+  $('#idleExerciseIcon').style.background = `${ex.accent}1f`;
+  $('#idleExerciseTitle').textContent = `${ex.name} — Target ${target} reps`;
+  $('#idleCameraTip').textContent = ex.cameraTip;
+  $('#liveCameraTip').textContent = ex.cameraTip;
+
+  $('#liveFormTips').innerHTML = ex.formTips.map((tip) => `<li>${tip}</li>`).join('');
+  $('#livePresetRow').innerHTML = ex.targetPresets
+    .map(
+      (n) => `<button type="button" class="preset-btn ${n === target ? 'is-active' : ''}" data-preset="${n}">${n}</button>`
+    )
+    .join('');
+
+  $('#btnToggleVoice').textContent = `Voice: ${state.profile.voiceEnabled ? 'On' : 'Off'}`;
+  $('#btnFlipCamera').textContent = state.facingMode === 'user' ? 'Front Cam' : 'Back Cam';
+  $('#webcamVideo').classList.toggle('is-mirrored', shouldMirrorVideo());
+  $('#liveRingCircle').style.stroke = ex.accent;
+
+  if (!state.running) {
+    state.counter.setExercise(ex);
+    state.elapsedSec = 0;
+  }
+  updateLiveHUD();
+}
+
+function setAiStatus(text, style = '') {
+  const pill = $('#aiStatusPill');
+  pill.className = `status-pill ${style}`;
+  $('#aiStatusText').textContent = text;
+}
+
+function resizeCanvasToStage() {
+  const wrap = $('#stageWrap');
+  const canvas = $('#poseCanvas');
+  const rect = wrap.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(320, Math.floor(rect.width * dpr));
+  const h = Math.max(200, Math.floor(rect.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return { width: w, height: h, ctx: canvas.getContext('2d') };
+}
+
+function updateLiveHUD(metricText = '', phase = '', cue = '', goodForm = true) {
+  const ex = getExerciseById(state.activeExerciseId);
+  const target = Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
+  const count = state.counter.count;
+  const pct = Math.min(100, (count / target) * 100);
+
+  $('#liveRepCount').textContent = String(count);
+  $('#liveRepTarget').textContent = String(target);
+  const hudBig = $('#hudRepBig');
+  const hudTgt = $('#hudRepTarget');
+  if (hudBig) hudBig.textContent = String(count);
+  if (hudTgt) hudTgt.textContent = String(target);
+  setRingProgress($('#liveRingCircle'), pct, 477.52);
+
+  const cals = estimateCalories(ex, count, state.elapsedSec, state.profile.weightKg);
+  $('#liveCaloriesVal').textContent = `${cals.toFixed(1)} kcal`;
+  $('#liveRemainingVal').textContent = String(Math.max(0, target - count));
+  const pace = count > 0 && state.elapsedSec > 0 ? `${(state.elapsedSec / count).toFixed(1)}s` : '—';
+  $('#livePaceVal').textContent = pace;
+
+  const mins = String(Math.floor(state.elapsedSec / 60)).padStart(2, '0');
+  const secs = String(Math.floor(state.elapsedSec % 60)).padStart(2, '0');
+  $('#hudTimerVal').textContent = `${mins}:${secs}`;
+
+  if (phase) $('#hudPhaseVal').textContent = phase;
+  if (metricText) $('#hudMetricVal').textContent = metricText;
+  if (cue) {
+    const banner = $('#coachBanner');
+    banner.textContent = cue;
+    banner.classList.toggle('is-warn', !goodForm);
+  }
+
+  $('#btnFinishReport').disabled = count === 0 && !state.running;
+}
+
+function triggerRepFlash(count) {
+  const flash = $('#repFlash');
+  flash.textContent = `${count}`;
+  flash.classList.remove('is-hidden');
+  flash.style.animation = 'none';
+  // Force reflow to restart animation
+  void flash.offsetWidth;
+  flash.style.animation = '';
+  clearTimeout(triggerRepFlash._t);
+  triggerRepFlash._t = setTimeout(() => flash.classList.add('is-hidden'), 520);
+}
+
+function onRepCounted(count) {
+  const target = Math.max(1, Number($('#liveTargetInput').value) || 10);
+  playTone(720, 0.08, 'sine', 0.16);
+  vibrate(45);
+  triggerRepFlash(count);
+  updateLiveHUD();
+
+  if (count >= target) {
+    playCompleteChord();
+    vibrate([80, 60, 140]);
+    speak(`Target reached! ${count} completed. Great job!`);
+    setTimeout(() => finishAndShowReport(), 450);
+  } else {
+    speak(String(count));
+  }
+}
+
+function startSessionTimer() {
+  clearInterval(state.timerInterval);
+  state.sessionStartMs = performance.now();
+  state.elapsedSec = 0;
+  state.timerInterval = setInterval(() => {
+    if (!state.running || state.countdownActive) return;
+    state.elapsedSec = Math.floor((performance.now() - state.sessionStartMs) / 1000);
+    updateLiveHUD();
+  }, 250);
+}
+
+function runCountdown(onDone) {
+  state.countdownActive = true;
+  const overlay = $('#countdownOverlay');
+  const numEl = $('#countdownNumber');
+  let n = 3;
+  overlay.classList.remove('is-hidden');
+  numEl.textContent = String(n);
+  playTone(440, 0.09);
+
+  const iv = setInterval(() => {
+    n -= 1;
+    if (n > 0) {
+      numEl.textContent = String(n);
+      playTone(440, 0.09);
+    } else {
+      clearInterval(iv);
+      numEl.textContent = 'GO!';
+      playTone(880, 0.2, 'triangle', 0.18);
+      speak('Go!');
+      setTimeout(() => {
+        overlay.classList.add('is-hidden');
+        state.countdownActive = false;
+        state.sessionStartMs = performance.now();
+        state.demoPhaseStartMs = performance.now();
+        onDone?.();
+      }, 420);
+    }
+  }, 750);
+}
+
+function stopLiveEngine(clearCanvas = false) {
+  state.running = false;
+  state.countdownActive = false;
+  cancelAnimationFrame(state.rafId);
+  clearInterval(state.timerInterval);
+  state.rafId = null;
+
+  if (state.stream) {
+    state.stream.getTracks().forEach((t) => t.stop());
+    state.stream = null;
+  }
+  releaseWakeLock();
+  const video = $('#webcamVideo');
+  video.srcObject = null;
+
+  $('#countdownOverlay').classList.add('is-hidden');
+  $('#stageHudTop').classList.add('is-hidden');
+  $('#stageHudBottom').classList.add('is-hidden');
+  $('#stageRepBadge').classList.add('is-hidden');
+  $('#stageIdleOverlay').classList.remove('is-hidden');
+
+  if (clearCanvas) {
+    const canvas = $('#poseCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  state.mode = 'idle';
+  setAiStatus('Ready');
+}
+
+async function startCameraTracking() {
+  ensureAudio();
+  stopLiveEngine(true);
+
+  const ex = getExerciseById(state.activeExerciseId);
+  state.counter.setExercise(ex);
+  state.mode = 'camera';
+  setAiStatus('Starting camera...', 'is-warn');
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setAiStatus('Camera unavailable', 'is-warn');
+    showToast('Camera API unavailable. Try Demo Mode or +1 Tap button.');
+    return;
+  }
+
+  try {
+    const mobile = isMobileDevice();
+    state.stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: state.facingMode },
+        width: { ideal: mobile ? 480 : 640 },
+        height: { ideal: mobile ? 640 : 480 }
+      },
+      audio: false
+    });
+    const video = $('#webcamVideo');
+    video.srcObject = state.stream;
+    video.classList.toggle('is-mirrored', shouldMirrorVideo());
+    await video.play();
+    requestWakeLock();
+  } catch (err) {
+    setAiStatus('Camera denied', 'is-warn');
+    showToast('Camera blocked. On mobile, use HTTPS or Demo Mode.');
+    console.warn(err);
+    return;
+  }
+
+  $('#stageIdleOverlay').classList.add('is-hidden');
+  $('#stageHudTop').classList.remove('is-hidden');
+  $('#stageHudBottom').classList.remove('is-hidden');
+  $('#stageRepBadge').classList.remove('is-hidden');
+  updateLiveHUD('--', ex.startPhase || 'READY', 'Loading AI pose model...', true);
+
+  try {
+    state.landmarker = await loadPoseLandmarker((msg) => {
+      setAiStatus(msg, 'is-warn');
+      updateLiveHUD('', '', msg, true);
+    });
+  } catch (err) {
+    setAiStatus('Model failed — Manual OK', 'is-warn');
+    showToast('Could not load AI model (check internet). You can use Demo or +1 Rep.');
+    console.warn(err);
+    state.running = true;
+    state.mode = 'manual';
+    startSessionTimer();
+    return;
+  }
+
+  setAiStatus('AI Tracking Live', 'is-live');
+  state.running = true;
+  state.lastVideoTime = -1;
+  startSessionTimer();
+
+  const video = $('#webcamVideo');
+  const minIntervalMs = state.profile.liteMode && isMobileDevice() ? 66 : 33; // ~15 FPS lite mobile / ~30 FPS desktop
+  const loop = () => {
+    if (!state.running || state.mode !== 'camera') return;
+    const nowMs = performance.now();
+
+    if (video.readyState >= 2 && video.currentTime !== state.lastVideoTime && (nowMs - state.lastDetectMs >= minIntervalMs)) {
+      const { width, height, ctx } = resizeCanvasToStage();
+      state.lastVideoTime = video.currentTime;
+      state.lastDetectMs = nowMs;
+      const result = state.landmarker.detectForVideo(video, nowMs);
+      const landmarks = result?.landmarks?.[0] || null;
+
+      if (!state.countdownActive) {
+        const out = state.counter.update(landmarks, nowMs);
+        drawPoseOverlay(ctx, width, height, landmarks, {
+          accentColor: ex.accent,
+          goodForm: out.goodForm,
+          angleText: out.metricText,
+          anglePoint: out.anglePoint,
+          mirror: shouldMirrorVideo(),
+          darkBg: false
+        });
+        updateLiveHUD(out.metricText, out.phase, out.cue, out.goodForm);
+        if (out.counted) onRepCounted(out.count);
+      } else {
+        drawPoseOverlay(ctx, width, height, landmarks, {
+          accentColor: ex.accent,
+          goodForm: true,
+          mirror: shouldMirrorVideo(),
+          darkBg: false
+        });
+      }
+    }
+
+    state.rafId = requestAnimationFrame(loop);
+  };
+
+  runCountdown(() => {
+    updateLiveHUD('', ex.startPhase || 'READY', ex.cues.down, true);
+  });
+  state.rafId = requestAnimationFrame(loop);
+}
+
+function startDemoTracking() {
+  ensureAudio();
+  stopLiveEngine(true);
+
+  const ex = getExerciseById(state.activeExerciseId);
+  state.counter.setExercise(ex);
+  state.mode = 'demo';
+  state.running = true;
+
+  $('#stageIdleOverlay').classList.add('is-hidden');
+  $('#stageHudTop').classList.remove('is-hidden');
+  $('#stageHudBottom').classList.remove('is-hidden');
+  $('#stageRepBadge').classList.remove('is-hidden');
+  setAiStatus('Demo Simulation', 'is-demo');
+  requestWakeLock();
+  startSessionTimer();
+
+  const repPeriodMs =
+    ex.id === 'high_knees' || ex.id === 'jumping_jacks' ? 1150 : 1850;
+
+  runCountdown(() => {
+    state.demoPhaseStartMs = performance.now();
+  });
+
+  const loop = () => {
+    if (!state.running || state.mode !== 'demo') return;
+    const { width, height, ctx } = resizeCanvasToStage();
+    const nowMs = performance.now();
+    const phaseT = state.countdownActive
+      ? 0
+      : ((nowMs - state.demoPhaseStartMs) % repPeriodMs) / repPeriodMs;
+
+    const landmarks = generateDemoPose(ex.id, phaseT);
+
+    if (!state.countdownActive) {
+      const out = state.counter.update(landmarks, nowMs);
+      drawPoseOverlay(ctx, width, height, landmarks, {
+        accentColor: ex.accent,
+        goodForm: out.goodForm,
+        angleText: out.metricText,
+        anglePoint: out.anglePoint,
+        mirror: false,
+        darkBg: true
+      });
+      updateLiveHUD(out.metricText, out.phase, out.cue, out.goodForm);
+      if (out.counted) onRepCounted(out.count);
+    } else {
+      drawPoseOverlay(ctx, width, height, landmarks, {
+        accentColor: ex.accent,
+        goodForm: true,
+        mirror: false,
+        darkBg: true
+      });
+    }
+
+    state.rafId = requestAnimationFrame(loop);
+  };
+
+  state.rafId = requestAnimationFrame(loop);
+}
+
+function handleManualRep() {
+  ensureAudio();
+  if (!state.running) {
+    state.mode = 'manual';
+    state.running = true;
+    $('#stageIdleOverlay').classList.add('is-hidden');
+    $('#stageHudTop').classList.remove('is-hidden');
+    $('#stageHudBottom').classList.remove('is-hidden');
+    $('#stageRepBadge').classList.remove('is-hidden');
+    setAiStatus('Manual Count Mode', 'is-demo');
+    requestWakeLock();
+    startSessionTimer();
+  }
+  const { count } = state.counter.addManualRep(performance.now());
+  updateLiveHUD('TAP', 'COUNT', `Rep ${count} logged!`, true);
+  onRepCounted(count);
+}
+
+function resetLiveSession() {
+  const ex = getExerciseById(state.activeExerciseId);
+  state.counter.setExercise(ex);
+  state.elapsedSec = 0;
+  state.sessionStartMs = performance.now();
+  state.demoPhaseStartMs = performance.now();
+  updateLiveHUD('--', ex.startPhase || 'READY', 'Counter reset — ready!', true);
+  showToast('Session reset');
+}
+
+function finishAndShowReport() {
+  const ex = getExerciseById(state.activeExerciseId);
+  const targetReps = Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
+  const completedReps = state.counter.count;
+  const durationSec = Math.max(1, state.elapsedSec || Math.round(completedReps * 2));
+  const sessionMode = state.mode === 'demo' ? 'demo' : state.mode === 'manual' ? 'manual' : 'camera';
+
+  stopLiveEngine(false);
+
+  const report = buildSessionReport({
+    exercise: ex,
+    targetReps,
+    completedReps,
+    durationSec,
+    repDurations: state.counter.repDurations,
+    repScores: state.counter.repScores,
+    profile: state.profile,
+    mode: sessionMode
+  });
+
+  if (completedReps > 0) {
+    addSession({
+      exerciseId: report.exerciseId,
+      exerciseName: report.exerciseName,
+      targetReps: report.targetReps,
+      completedReps: report.completedReps,
+      durationSec: report.durationSec,
+      calories: report.calories,
+      avgPaceSec: report.avgPaceSec,
+      fastestRepSec: report.fastestRepSec,
+      slowestRepSec: report.slowestRepSec,
+      formScore: report.formScore,
+      mode: report.mode,
+      repDurations: report.repDurations
+    });
+    state.sessions = loadSessions();
+    updateStreakBadge();
+  }
+
+  // Find next exercise in list for quick progression
+  const curIdx = EXERCISES.findIndex((item) => item.id === ex.id);
+  const nextEx = EXERCISES[(curIdx + 1) % EXERCISES.length];
+
+  $('#reportModalContent').innerHTML = renderReportHTML(report, nextEx);
+  $('#reportModal').classList.remove('is-hidden');
+
+  // Reset counter for next run
+  state.counter.setExercise(ex);
+  state.elapsedSec = 0;
+  updateLiveHUD();
+}
+
+/* ---------------- View 3: Day-Wise History ---------------- */
+function renderHistoryView() {
+  state.sessions = loadSessions();
+  updateStreakBadge();
+
+  const totalSessions = state.sessions.length;
+  const totalReps = state.sessions.reduce((s, x) => s + (x.completedReps || 0), 0);
+  const totalCals = state.sessions.reduce((s, x) => s + (x.calories || 0), 0);
+  const streak = getCurrentStreak(state.sessions);
+
+  $('#allTimeSessions').textContent = String(totalSessions);
+  $('#allTimeReps').textContent = String(totalReps);
+  $('#allTimeCalories').textContent = `${totalCals.toFixed(0)} kcal`;
+  $('#allTimeStreak').textContent = `${streak} day${streak === 1 ? '' : 's'}`;
+  $('#historyDatePicker').value = state.selectedHistoryDate;
+
+  // Weekly chart
+  const recent = getRecentDays(7, state.sessions);
+  const metricKey = state.chartMetric === 'reps' ? 'totalReps' : 'totalCalories';
+  const maxVal = Math.max(...recent.map((d) => d[metricKey]), 10);
+
+  $('#weeklyChartContainer').innerHTML = recent
+    .map((d) => {
+      const val = d[metricKey];
+      const hPct = val > 0 ? Math.max(8, Math.round((val / maxVal) * 100)) : 0;
+      const valLabel = state.chartMetric === 'reps' ? `${val}` : `${val.toFixed(0)}`;
+      const selected = d.dateKey === state.selectedHistoryDate;
+      return `
+        <button type="button" class="day-bar-btn ${selected ? 'is-selected' : ''}" data-day="${d.dateKey}">
+          <span class="bar-val">${valLabel}</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="height:${hPct}%"></div>
+          </div>
+          <span class="bar-day">${d.weekday}</span>
+          <span class="bar-date">${d.dayNum}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  // Selected day list
+  const day = getDaySummary(state.selectedHistoryDate, state.sessions);
+  $('#selectedDayTitle').textContent = `${formatDateLabel(state.selectedHistoryDate)} (${day.dateKey})`;
+  $('#selectedDaySummaryLine').textContent = `${day.sessionCount} set${day.sessionCount === 1 ? '' : 's'} · ${day.totalReps} reps · ${day.totalCalories.toFixed(1)} kcal · ${formatDuration(day.totalDurationSec)}`;
+
+  const list = $('#selectedDayLogList');
+  if (day.sessions.length === 0) {
+    list.innerHTML = `
+      <div class="log-empty">
+        <p>No workouts logged for this day yet.</p>
+        <p class="small-text" style="margin-top:6px">Finish an exercise in Live Tracker, or click <strong>Load Sample Week</strong> to preview.</p>
+      </div>
+    `;
+    return;
+  }
+
+  list.innerHTML = day.sessions
+    .map((s) => {
+      const ex = getExerciseById(s.exerciseId);
+      const timeStr = new Date(s.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return `
+        <div class="log-item">
+          <div class="log-icon" style="color:${ex.accent};border-color:${ex.accent}44;background:${ex.accent}18">
+            ${ex.icon}
+          </div>
+          <div class="log-main">
+            <strong>${ex.name} · ${s.completedReps}/${s.targetReps} reps</strong>
+            <div class="log-sub">${timeStr} · ${formatDuration(s.durationSec)} · Pace ${s.avgPaceSec}s/rep · Form ${s.formScore}% · ${s.mode || 'camera'}</div>
+          </div>
+          <div class="log-metrics">
+            <span class="cal-pill">${Number(s.calories).toFixed(1)} kcal</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-del-session="${s.id}" title="Delete entry">✕</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+/* ---------------- View 4: Profile & Settings ---------------- */
+function renderProfileList() {
+  const container = $('#profileList');
+  if (!container) return;
+  const profiles = listProfiles();
+  const activeId = state.profile?.id;
+
+  container.innerHTML = profiles
+    .map((p) => {
+      const isActive = p.id === activeId;
+      const initial = (p.name?.trim()[0] || 'G').toUpperCase();
+      return `
+        <button type="button" class="profile-item ${isActive ? 'is-active' : ''}" data-switch-profile="${p.id}">
+          <div class="profile-item-left">
+            <span class="avatar-dot">${initial}</span>
+            <div class="profile-item-info">
+              <strong>${p.name}</strong>
+              <span>${p.weightKg}kg · Goal ${p.dailyCalorieGoal} kcal</span>
+            </div>
+          </div>
+          <span class="temp-tag ${isActive ? 'active-tag' : ''}">${isActive ? 'Active' : p.isTemp ? 'Temp' : 'Saved'}</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+function renderSettingsForm() {
+  renderProfileList();
+  const p = state.profile;
+  const editLabel = $('#editingProfileLabel');
+  if (editLabel) editLabel.textContent = p.name || 'Guest';
+
+  const delBtn = $('#btnDeleteActiveProfile');
+  if (delBtn) delBtn.textContent = listProfiles().length <= 1 ? 'Reset Guest' : 'Delete Profile';
+
+  $('#profName').value = p.name || '';
+  $('#profWeight').value = String(p.weightKg || 70);
+  $('#profHeight').value = String(p.heightCm || 172);
+  $('#profAge').value = String(p.age || 26);
+  $('#profCalGoal').value = String(p.dailyCalorieGoal || 120);
+  $('#profVoice').checked = Boolean(p.voiceEnabled);
+  $('#profSound').checked = Boolean(p.soundEnabled);
+  $('#profVibrate').checked = Boolean(p.vibrateEnabled);
+  $('#profLiteMode').checked = Boolean(p.liteMode);
+  $('#profMirror').checked = Boolean(p.mirrorCamera);
+  refreshOfflineAiBadge();
+}
+
+/* ---------------- Event Binding ---------------- */
+function bindEvents() {
+  // Header quick profile switcher button
+  $('#btnOpenProfileSwitch').addEventListener('click', () => switchView('settings'));
+
+  // Temp / Guest Profiles Manager
+  $('#profileList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-switch-profile]');
+    if (!btn) return;
+    const id = btn.dataset.switchProfile;
+    if (id === state.profile.id) return;
+    setActiveProfile(id);
+    reloadActiveProfileData();
+    showToast(`Switched to ${state.profile.name}`);
+  });
+
+  $('#btnNewTempProfile').addEventListener('click', () => {
+    $('#newProfileForm').classList.remove('is-hidden');
+    $('#newProfName').focus();
+  });
+
+  $('#btnCancelNewProfile').addEventListener('click', () => {
+    $('#newProfileForm').classList.add('is-hidden');
+    $('#newProfileForm').reset();
+  });
+
+  $('#newProfileForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const created = createTempProfile({
+      name: $('#newProfName').value,
+      weightKg: $('#newProfWeight').value,
+      dailyCalorieGoal: $('#newProfGoal').value,
+      isTemp: $('#newProfIsTemp').checked
+    });
+    $('#newProfileForm').classList.add('is-hidden');
+    $('#newProfileForm').reset();
+    reloadActiveProfileData();
+    showToast(`Created temp profile: ${created.name}`);
+  });
+
+  $('#btnResetTodayProgress').addEventListener('click', () => {
+    if (confirm(`Reset today's logged reps for ${state.profile.name}?`)) {
+      clearTodaySessions();
+      state.sessions = loadSessions();
+      renderTodayView();
+      if (state.view === 'history') renderHistoryView();
+      showToast(`Today's progress reset for ${state.profile.name}`);
+    }
+  });
+
+  $('#btnDeleteActiveProfile').addEventListener('click', () => {
+    const isOnly = listProfiles().length <= 1;
+    const msg = isOnly
+      ? 'Reset this Guest profile and clear its saved history?'
+      : `Delete profile "${state.profile.name}" and all its local logs?`;
+    if (confirm(msg)) {
+      deleteProfile(state.profile.id);
+      reloadActiveProfileData();
+      showToast(isOnly ? 'Guest profile reset' : 'Profile deleted');
+    }
+  });
+
+  // Offline AI model caching button
+  $('#btnCacheOfflineModel').addEventListener('click', async () => {
+    if (!navigator.onLine) {
+      showToast('Connect to Wi-Fi once to download AI for offline use.');
+      return;
+    }
+    const btn = $('#btnCacheOfflineModel');
+    const badge = $('#offlineAiBadge');
+    btn.disabled = true;
+    try {
+      await preloadPoseModelForOffline((status) => {
+        badge.textContent = status;
+      });
+      await refreshOfflineAiBadge();
+      showToast('AI Pose Model cached! Works offline now.');
+    } catch (err) {
+      badge.textContent = 'Download failed';
+      showToast('Could not cache model. Try again on Wi-Fi.');
+      console.warn(err);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  window.addEventListener('online', () => {
+    updateOnlineBanner();
+    refreshOfflineAiBadge();
+    showToast('Back online!');
+  });
+  window.addEventListener('offline', () => {
+    updateOnlineBanner();
+    refreshOfflineAiBadge();
+    showToast('Offline mode active — data saves locally.');
+  });
+
+  // Nav tabs
+  $$('.nav-tab').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  // Hero quick buttons
+  $('#btnStartNext').addEventListener('click', () => {
+    const summary = getDaySummary(toDateKey(), state.sessions);
+    const nextPending = EXERCISES.find((ex) => (summary.byExercise[ex.id] || 0) < (state.targets[ex.id] || ex.defaultTarget));
+    state.activeExerciseId = (nextPending || EXERCISES[0]).id;
+    switchView('live');
+  });
+
+  $('#btnQuickDemo').addEventListener('click', () => {
+    state.activeExerciseId = EXERCISES[0].id;
+    switchView('live');
+    startDemoTracking();
+  });
+
+  $('#btnResetTargets').addEventListener('click', () => {
+    for (const ex of EXERCISES) state.targets[ex.id] = ex.defaultTarget;
+    saveTargets(state.targets);
+    renderTodayView();
+    showToast('Targets reset to defaults');
+  });
+
+  // Exercise Grid delegation
+  $('#exerciseGrid').addEventListener('click', (e) => {
+    const stepBtn = e.target.closest('[data-step]');
+    if (stepBtn) {
+      const id = stepBtn.dataset.ex;
+      const delta = Number(stepBtn.dataset.step);
+      const cur = Number(state.targets[id] || getExerciseById(id).defaultTarget);
+      setExerciseTarget(id, cur + delta);
+      renderTodayView();
+      return;
+    }
+
+    const startBtn = e.target.closest('[data-start-ex]');
+    if (startBtn) {
+      state.activeExerciseId = startBtn.dataset.startEx;
+      switchView('live');
+      return;
+    }
+
+    const demoBtn = e.target.closest('[data-demo-ex]');
+    if (demoBtn) {
+      state.activeExerciseId = demoBtn.dataset.demoEx;
+      switchView('live');
+      startDemoTracking();
+    }
+  });
+
+  $('#exerciseGrid').addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-target-input]');
+    if (!inp) return;
+    setExerciseTarget(inp.dataset.targetInput, inp.value);
+    renderTodayView();
+  });
+
+  // Live Tracker Controls
+  $('#liveExerciseSelect').addEventListener('change', (e) => {
+    stopLiveEngine(true);
+    state.activeExerciseId = e.target.value;
+    syncLiveSelectors();
+  });
+
+  $('#liveTargetInput').addEventListener('change', (e) => {
+    setExerciseTarget(state.activeExerciseId, e.target.value);
+    syncLiveSelectors();
+  });
+
+  $('#livePresetRow').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-preset]');
+    if (!btn) return;
+    setExerciseTarget(state.activeExerciseId, btn.dataset.preset);
+    syncLiveSelectors();
+  });
+
+  $('#btnStartCamera').addEventListener('click', startCameraTracking);
+  $('#btnStartDemo').addEventListener('click', startDemoTracking);
+  $('#btnManualRep').addEventListener('click', handleManualRep);
+  $('#btnResetSession').addEventListener('click', resetLiveSession);
+  $('#btnFinishReport').addEventListener('click', finishAndShowReport);
+
+  $('#btnToggleVoice').addEventListener('click', () => {
+    state.profile.voiceEnabled = !state.profile.voiceEnabled;
+    saveProfile(state.profile);
+    $('#btnToggleVoice').textContent = `Voice: ${state.profile.voiceEnabled ? 'On' : 'Off'}`;
+    showToast(`Voice coach ${state.profile.voiceEnabled ? 'enabled' : 'muted'}`);
+  });
+
+  $('#btnFlipCamera').addEventListener('click', () => {
+    state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+    $('#btnFlipCamera').textContent = state.facingMode === 'user' ? 'Front Cam' : 'Back Cam';
+    if (state.running && state.mode === 'camera') {
+      startCameraTracking();
+    } else {
+      $('#webcamVideo').classList.toggle('is-mirrored', shouldMirrorVideo());
+      showToast(`Switched to ${state.facingMode === 'user' ? 'front' : 'back'} camera`);
+    }
+  });
+
+  // PWA Install buttons
+  const triggerInstall = async () => {
+    if (state.deferredInstallPrompt) {
+      state.deferredInstallPrompt.prompt();
+      const choice = await state.deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        $('#btnInstallApp').classList.add('is-hidden');
+        $('#installBanner').classList.add('is-hidden');
+        showToast('FitCount AI installed!');
+      }
+      state.deferredInstallPrompt = null;
+    } else {
+      showToast('iPhone: tap Share → Add to Home Screen');
+    }
+  };
+  $('#btnInstallApp').addEventListener('click', triggerInstall);
+  $('#btnBannerInstall').addEventListener('click', triggerInstall);
+  $('#btnDismissInstall').addEventListener('click', () => {
+    $('#installBanner').classList.add('is-hidden');
+    sessionStorage.setItem('fitcount_install_dismissed', '1');
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    $('#btnInstallApp').classList.remove('is-hidden');
+    if (!sessionStorage.getItem('fitcount_install_dismissed')) {
+      $('#installBannerHint').textContent = 'One tap to add FitCount AI to your home screen.';
+      $('#installBanner').classList.remove('is-hidden');
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    $('#btnInstallApp').classList.add('is-hidden');
+    $('#installBanner').classList.add('is-hidden');
+    showToast('App installed on home screen!');
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.running) {
+      requestWakeLock();
+    }
+  });
+
+  // Spacebar shortcut to tap-count when in Live Tracker view
+  window.addEventListener('keydown', (e) => {
+    if (
+      state.view === 'live' &&
+      e.code === 'Space' &&
+      !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName) &&
+      $('#reportModal').classList.contains('is-hidden')
+    ) {
+      e.preventDefault();
+      handleManualRep();
+    }
+  });
+
+  // Report Modal actions
+  $('#btnCloseReportModal').addEventListener('click', () => {
+    $('#reportModal').classList.add('is-hidden');
+    renderTodayView();
+  });
+
+  $('#reportModal').addEventListener('click', (e) => {
+    if (e.target === $('#reportModal')) {
+      $('#reportModal').classList.add('is-hidden');
+      renderTodayView();
+      return;
+    }
+    const actBtn = e.target.closest('[data-action]');
+    if (!actBtn) return;
+    const action = actBtn.dataset.action;
+    $('#reportModal').classList.add('is-hidden');
+
+    if (action === 'report-retry') {
+      syncLiveSelectors();
+      showToast('Ready for another set!');
+    } else if (action === 'report-history') {
+      state.selectedHistoryDate = toDateKey();
+      switchView('history');
+    } else if (action === 'report-next') {
+      state.activeExerciseId = actBtn.dataset.nextId;
+      syncLiveSelectors();
+      showToast(`Switched to ${getExerciseById(state.activeExerciseId).name}`);
+    } else {
+      renderTodayView();
+    }
+  });
+
+  // History View
+  $$('.chart-toggle .toggle-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.chartMetric = btn.dataset.metric;
+      $$('.chart-toggle .toggle-chip').forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderHistoryView();
+    });
+  });
+
+  $('#weeklyChartContainer').addEventListener('click', (e) => {
+    const dayBtn = e.target.closest('[data-day]');
+    if (!dayBtn) return;
+    state.selectedHistoryDate = dayBtn.dataset.day;
+    renderHistoryView();
+  });
+
+  $('#historyDatePicker').addEventListener('change', (e) => {
+    if (e.target.value) {
+      state.selectedHistoryDate = e.target.value;
+      renderHistoryView();
+    }
+  });
+
+  $('#selectedDayLogList').addEventListener('click', (e) => {
+    const delBtn = e.target.closest('[data-del-session]');
+    if (!delBtn) return;
+    deleteSession(delBtn.dataset.delSession);
+    renderHistoryView();
+    renderTodayView();
+    showToast('Entry deleted');
+  });
+
+  $('#btnLoadSample').addEventListener('click', () => {
+    loadSampleWeekData(state.profile.weightKg);
+    state.selectedHistoryDate = toDateKey(new Date(Date.now() - 86400000));
+    renderHistoryView();
+    renderTodayView();
+    showToast('Sample 5-day history loaded!');
+  });
+
+  $('#btnExportCsv').addEventListener('click', () => {
+    if (state.sessions.length === 0) {
+      showToast('No sessions to export yet');
+      return;
+    }
+    exportSessionsToCSV(state.sessions, state.profile.name);
+    showToast('CSV exported!');
+  });
+
+  $('#btnClearHistory').addEventListener('click', () => {
+    if (state.sessions.length === 0) return;
+    if (confirm('Clear all saved workout history? This cannot be undone.')) {
+      clearAllSessions();
+      state.sessions = [];
+      state.selectedHistoryDate = toDateKey();
+      renderHistoryView();
+      renderTodayView();
+      showToast('Workout log cleared');
+    }
+  });
+
+  // Profile Form
+  $('#profileForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    state.profile = saveProfile({
+      name: $('#profName').value.trim() || 'Guest',
+      weightKg: Math.max(30, Math.min(220, Number($('#profWeight').value) || 70)),
+      heightCm: Math.max(100, Math.min(240, Number($('#profHeight').value) || 172)),
+      age: Math.max(10, Math.min(100, Number($('#profAge').value) || 26)),
+      dailyCalorieGoal: Math.max(20, Math.min(3000, Number($('#profCalGoal').value) || 120)),
+      voiceEnabled: $('#profVoice').checked,
+      soundEnabled: $('#profSound').checked,
+      vibrateEnabled: $('#profVibrate').checked,
+      liteMode: $('#profLiteMode').checked,
+      mirrorCamera: $('#profMirror').checked
+    });
+    $('#profileSaveMsg').textContent = 'Saved!';
+    setTimeout(() => ($('#profileSaveMsg').textContent = ''), 2000);
+    renderProfileList();
+    updateHeaderProfileChip();
+    const editLabel = $('#editingProfileLabel');
+    if (editLabel) editLabel.textContent = state.profile.name || 'Guest';
+    renderTodayView();
+    showToast('Profile saved');
+  });
+}
+
+/* ---------------- PWA Service Worker & Init ---------------- */
+function setupPWA() {
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Friendly hint for iOS Safari users (iOS does not fire beforeinstallprompt)
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if (isIOS && !isStandalone && !sessionStorage.getItem('fitcount_install_dismissed')) {
+    $('#installBannerHint').textContent = 'On iPhone: tap Share → Add to Home Screen for instant app launch.';
+    $('#btnBannerInstall').classList.add('is-hidden');
+    $('#installBanner').classList.remove('is-hidden');
+  }
+}
+
+function init() {
+  populateExerciseDropdown();
+  bindEvents();
+  updateOnlineBanner();
+  updateHeaderProfileChip();
+  renderTodayView();
+  syncLiveSelectors();
+  setupPWA();
+  refreshOfflineAiBadge();
+}
+
+init();

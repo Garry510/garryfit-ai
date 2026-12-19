@@ -1,0 +1,26 @@
+{
+  "name": "FitCount AI — Exercise Counter",
+  "short_name": "FitCount AI",
+  "description": "Lightweight AI exercise counter for push-ups, squats, and 5 more workouts with live camera tracking, day-wise logs, and instant calorie reports.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070c16",
+  "theme_color": "#070c16",
+  "categories": ["fitness", "health", "sports"],
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+/**
+ * FitCount AI — Offline-First Service Worker
+ * - Precaches the full app shell so every tab, Demo Mode, Manual Count,
+ *   Temp Profiles, Reports, and Day-Wise Log work 100% offline.
+ * - Runtime-caches MediaPipe WASM & pose model files so once downloaded
+ *   (automatically on first camera use or via "Prepare Offline AI"),
+ *   live AI webcam tracking also works completely offline.
+ */
+
+const CACHE_NAME = 'fitcount-ai-v3';
+const MODEL_CACHE = 'fitcount-ai-model-v1';
+
+const APP_SHELL = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.webmanifest',
+  './icons/icon.svg',
+  './icons/icon-maskable.svg',
+  './js/app.js',
+  './js/exercises.js',
+  './js/pose.js',
+  './js/counter.js',
+  './js/storage.js',
+  './js/report.js'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME && key !== MODEL_CACHE)
+          .map((key) => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+
+  // Cache MediaPipe WASM & pose model files for offline AI tracking
+  const isModelAsset =
+    url.hostname.includes('jsdelivr.net') ||
+    url.hostname.includes('storage.googleapis.com');
+
+  if (isModelAsset) {
+    event.respondWith(
+      caches.open(MODEL_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        try {
+          const fresh = await fetch(req);
+          if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+            cache.put(req, fresh.clone());
+          }
+          return fresh;
+        } catch (err) {
+          return cached || Promise.reject(err);
+        }
+      })
+    );
+    return;
+  }
+
+  // Offline-safe navigation fallback
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      caches.match('./index.html').then((cached) => {
+        const network = fetch(req)
+          .then((res) => {
+            if (res && res.ok) {
+              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', res.clone()));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || network;
+      })
+    );
+    return;
+  }
+
+  // Same-origin app shell: cache-first with background update
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        const networkFetch = fetch(req)
+          .then((res) => {
+            if (res && res.ok) {
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, res.clone()));
+            }
+            return res;
+          })
+          .catch(() => cached || caches.match('./index.html'));
+        return cached || networkFetch;
+      })
+    );
+  }
+});
