@@ -49,7 +49,7 @@ const state = {
   chartMetric: 'calories',
 
   // Live tracker runtime
-  mode: 'idle', // 'idle' | 'camera' | 'demo' | 'manual'
+  mode: 'idle', // 'idle' | 'camera' | 'manual'
   freeMode: false, // true = unlimited open count until Stop & Report is pressed
   facingMode: 'user', // 'user' (front) | 'environment' (back)
   cameraFit: 'contain', // 'contain' (uncropped widest FOV) | 'cover' (filled)
@@ -64,7 +64,6 @@ const state = {
   timerInterval: null,
   sessionStartMs: 0,
   elapsedSec: 0,
-  demoPhaseStartMs: 0,
   lastVideoTime: -1,
   lastDetectMs: 0,
   introDemoRafId: null,
@@ -241,7 +240,7 @@ async function refreshOfflineAiBadge() {
     badge.classList.add('is-ready');
     if (btn) btn.textContent = 'Cached ✓';
   } else {
-    badge.textContent = navigator.onLine ? 'Not cached yet' : 'Offline (Demo/Tap OK)';
+    badge.textContent = navigator.onLine ? 'Not cached yet' : 'Offline (Manual OK)';
     badge.classList.remove('is-ready');
     if (btn) btn.textContent = 'Save AI for Offline';
   }
@@ -335,7 +334,6 @@ function renderTodayView() {
 
         <div class="ex-actions">
           <button type="button" class="btn btn-primary btn-sm" data-start-ex="${ex.id}">Start Live</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-demo-ex="${ex.id}">Demo</button>
         </div>
       </article>
     `;
@@ -537,7 +535,6 @@ function runCountdown(onDone) {
         overlay.classList.add('is-hidden');
         state.countdownActive = false;
         state.sessionStartMs = performance.now();
-        state.demoPhaseStartMs = performance.now();
         onDone?.();
       }, 420);
     }
@@ -713,7 +710,7 @@ async function startCameraTracking() {
 
   if (!navigator.mediaDevices?.getUserMedia) {
     setAiStatus('Camera unavailable', 'is-warn');
-    showToast('Camera API unavailable. Try Demo Mode or +1 Tap button.');
+    showToast('Camera API unavailable. Use +1 Rep manual counting.');
     return;
   }
 
@@ -764,7 +761,7 @@ async function startCameraTracking() {
       requestWakeLock();
     } catch (err2) {
       setAiStatus('Camera denied', 'is-warn');
-      showToast('Camera blocked. On mobile, use HTTPS or Demo Mode.');
+      showToast('Camera blocked. On mobile, use HTTPS or +1 Rep manual counting.');
       console.warn(err2 || err);
       return;
     }
@@ -794,7 +791,7 @@ async function startCameraTracking() {
 
   if (!modelResult.ok) {
     setAiStatus('Model failed — Manual OK', 'is-warn');
-    showToast('Could not load AI model (check internet). You can use Demo or +1 Rep.');
+    showToast('Could not load AI model (check internet). You can use +1 Rep manual count.');
     console.warn(modelResult.err);
     state.running = true;
     state.mode = 'manual';
@@ -857,67 +854,6 @@ async function startCameraTracking() {
   state.rafId = requestAnimationFrame(loop);
 }
 
-function startDemoTracking() {
-  ensureAudio();
-  stopLiveEngine(true);
-
-  const ex = getExerciseById(state.activeExerciseId);
-  state.counter.setExercise(ex);
-  state.mode = 'demo';
-  state.running = true;
-
-  $('#stageIdleOverlay').classList.add('is-hidden');
-  $('#stageHudTop').classList.remove('is-hidden');
-  $('#stageHudBottom').classList.remove('is-hidden');
-  $('#stageRepBadge').classList.remove('is-hidden');
-  setAiStatus('Demo Simulation', 'is-demo');
-  requestWakeLock();
-  startSessionTimer();
-
-  const repPeriodMs =
-    ex.id === 'high_knees' || ex.id === 'jumping_jacks' ? 1150 : 1850;
-
-  runCountdown(() => {
-    state.demoPhaseStartMs = performance.now();
-  });
-
-  const loop = () => {
-    if (!state.running || state.mode !== 'demo') return;
-    const { width, height, ctx } = resizeCanvasToStage();
-    const nowMs = performance.now();
-    const phaseT = state.countdownActive
-      ? 0
-      : ((nowMs - state.demoPhaseStartMs) % repPeriodMs) / repPeriodMs;
-
-    const landmarks = generateDemoPose(ex.id, phaseT);
-
-    if (!state.countdownActive) {
-      const out = state.counter.update(landmarks, nowMs);
-      drawPoseOverlay(ctx, width, height, landmarks, {
-        accentColor: ex.accent,
-        goodForm: out.goodForm,
-        angleText: out.metricText,
-        anglePoint: out.anglePoint,
-        mirror: false,
-        darkBg: true
-      });
-      updateLiveHUD(out.metricText, out.phase, out.cue, out.goodForm);
-      if (out.counted) onRepCounted(out.count);
-    } else {
-      drawPoseOverlay(ctx, width, height, landmarks, {
-        accentColor: ex.accent,
-        goodForm: true,
-        mirror: false,
-        darkBg: true
-      });
-    }
-
-    state.rafId = requestAnimationFrame(loop);
-  };
-
-  state.rafId = requestAnimationFrame(loop);
-}
-
 function handleManualRep() {
   ensureAudio();
   if (!state.running) {
@@ -941,7 +877,6 @@ function resetLiveSession() {
   state.counter.setExercise(ex);
   state.elapsedSec = 0;
   state.sessionStartMs = performance.now();
-  state.demoPhaseStartMs = performance.now();
   updateLiveHUD('--', ex.startPhase || 'READY', 'Counter reset — ready!', true);
   showToast('Session reset');
 }
@@ -953,7 +888,7 @@ function finishAndShowReport() {
     : Math.max(1, Number($('#liveTargetInput').value) || ex.defaultTarget);
   const completedReps = state.counter.count;
   const durationSec = Math.max(1, state.elapsedSec || Math.round(completedReps * 2));
-  const sessionMode = state.mode === 'demo' ? 'demo' : state.mode === 'manual' ? 'manual' : 'camera';
+  const sessionMode = state.mode === 'manual' ? 'manual' : 'camera';
 
   stopLiveEngine(false);
 
@@ -1261,10 +1196,10 @@ function bindEvents() {
     switchView('live');
   });
 
-  $('#btnQuickDemo').addEventListener('click', () => {
-    state.activeExerciseId = EXERCISES[0].id;
+  $('#btnHeroFreeCount')?.addEventListener('click', () => {
+    state.freeMode = true;
     switchView('live');
-    startDemoTracking();
+    showToast('Free Count ON — do as many reps as you can, tap Stop when done!');
   });
 
   $('#btnStartFreeCount')?.addEventListener('click', () => {
@@ -1297,13 +1232,6 @@ function bindEvents() {
       state.activeExerciseId = startBtn.dataset.startEx;
       switchView('live');
       return;
-    }
-
-    const demoBtn = e.target.closest('[data-demo-ex]');
-    if (demoBtn) {
-      state.activeExerciseId = demoBtn.dataset.demoEx;
-      switchView('live');
-      startDemoTracking();
     }
   });
 
@@ -1348,7 +1276,6 @@ function bindEvents() {
   });
 
   $('#btnStartCamera').addEventListener('click', startCameraTracking);
-  $('#btnStartDemo').addEventListener('click', startDemoTracking);
   $('#btnManualRep').addEventListener('click', handleManualRep);
   $('#btnResetSession').addEventListener('click', resetLiveSession);
   $('#btnFinishReport').addEventListener('click', finishAndShowReport);

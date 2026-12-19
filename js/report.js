@@ -63,7 +63,7 @@ export function formatDuration(seconds) {
 
 function getCoachingInsight(report) {
   if (report.completedReps === 0) {
-    return 'No reps were counted yet. Try stepping back so your joints stay visible or use Demo Mode to preview.';
+    return 'No reps were counted yet. Try stepping back so your joints stay visible or use +1 Rep manual count.';
   }
   if (report.targetReps === 0) {
     return `Awesome Free Count set — ${report.completedReps} reps completed with ${report.formScore}% form quality! Tap Do Again anytime to beat your personal best.`;
