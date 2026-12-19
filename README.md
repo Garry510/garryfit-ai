@@ -1,92 +1,103 @@
-# GarryFit AI — Offline-Ready Mobile PWA Exercise Counter
+# GarryFit AI — Live Exercise Counter & Daily Workout Tracker (PWA)
 
 <p align="center">
   <img src="./icons/logo-full.svg" alt="GarryFit AI Logo" width="280" />
 </p>
 
-A lightweight, installable **Progressive Web App (PWA)** that tracks **7 simple exercises live via phone or laptop camera**, supports **Temp / Guest profiles** with isolated daily progress, works **offline**, and generates instant **calorie & form reports**.
+<p align="center">
+  <strong>Live Demo:</strong>
+  <a href="https://garryfit-ai.netlify.app">https://garryfit-ai.netlify.app</a>
+</p>
 
-## Key Features
-- **7 Exercises:** Push-Ups, Squats, Jumping Jacks, Lunges, Bicep Curls, High Knees, Shoulder Press.
-- **Custom Targets:** Set `10`, `15`, `20`, or any rep goal per exercise.
-- **Fresh Temp / Personal Profiles (Per Phone, No Login):**
-  - First time anyone opens the app on their phone, a quick welcome setup lets them save **their own name, weight & daily goal** right on their phone (or tap **Continue as Guest**).
-  - Every new or Temp profile starts **100% clean from today's date onward** (`0` old/past records).
-  - Tap the **profile chip** (top-right) or open **Profile** to create/switch profiles — each device and profile keeps its own private daily targets, reps, calories & streak offline.
-- **True Offline PWA:**
-  - App shell (`HTML`, `CSS`, `JS`, icons) is precached by `sw.js` — loads instantly even in Airplane Mode.
-  - Demo Mode, Manual `+1 Rep`, Temp Profiles, Reports & Day-Wise Log work **100% offline**.
-  - Inside **Profile → Offline AI**, tap **Save AI for Offline** once on Wi-Fi to cache the MediaPipe Pose model locally so **live AI webcam tracking also works offline**.
-- **Mobile Optimized:** Bottom tab bar, `3:4` portrait camera framing, Front/Back camera flip, Screen Wake Lock, haptic vibration, Lite Mobile Mode, and instant system fonts.
+A lightweight, mobile-first, offline-ready **Progressive Web App (PWA)** that tracks **7 bodyweight & strength exercises live via your phone or laptop camera**, counts reps in real time using MediaPipe Pose Landmarker (100% in the browser — no video is uploaded), saves day-wise progress privately per device, and generates instant workout reports.
 
 ---
 
-## Step 1: Push to GitHub
+## Live App
+Try it directly in your browser or install it on your phone:
+**[https://garryfit-ai.netlify.app](https://garryfit-ai.netlify.app)**
 
-1. Create a new empty repository on [github.com/new](https://github.com/new) (name it `garryfit-ai`). **Do not** add README or `.gitignore`.
-2. Open PowerShell inside this folder and run:
-   ```powershell
-   cd C:\Users\staya\.gemini\antigravity\scratch\fitcount-ai
-   git branch -M main
-   git remote add origin https://github.com/<YOUR-USERNAME>/garryfit-ai.git
-   git push -u origin main
+> *(Replace the link above with your exact Netlify URL if you use a different site name.)*
+
+### Install on Mobile
+- **Android (Chrome):** Open the live link → tap **Install** (or menu `⋮` → **Install app / Add to Home screen**).
+- **iPhone (Safari):** Open the live link → tap **Share (`↑`)** → **Add to Home Screen**.
+- **Use AI Offline:** While on Wi-Fi, open **Profile → Save AI for Offline** once so live camera tracking works even without internet.
+
+---
+
+## Features
+- **7 Supported Exercises:** Push-Ups, Squats, Jumping Jacks, Lunges, Bicep Curls, High Knees, and Shoulder Press.
+- **Target Goal & Free Count (`∞`):** Set custom goals (`10`, `15`, `20`, etc.) or switch to **Free Count** to do unlimited reps until you tap **Stop & Report**.
+- **Quick Start Demo Overlay:** Shows a short animated form guide over the open camera right before each exercise begins (with a **Skip & Start Now** button).
+- **Uncropped Wide Camera View:** Defaults to full sensor FOV (`contain`) with aligned skeleton overlay, auto-minimum optical zoom, and **Front / Back** camera flip.
+- **Instant Workout Reports:** Calories burned (MET formula scaled by weight), active time, average pace, fastest/slowest rep, form quality score, estimated heart-rate zone, brisk-walk equivalent, and a rep-by-rep tempo chart.
+- **Personal & Temp Profiles (No Login):** Each phone/browser gets its own fresh profile starting from today's date onward, with support for multiple local profiles, streaks, day-wise charts, and CSV export.
+- **Offline-First PWA:** App shell, profiles, logs, reports, and manual `+1 Rep` counting work offline via Service Worker (`sw.js`), with optional cached AI model for offline camera tracking.
+- **Mobile Friendly:** Bottom tab navigation, portrait camera framing, 2×2 thumb-friendly controls, Screen Wake Lock, voice coaching, audio chimes, haptic vibration, and zero external font downloads.
+
+---
+
+## Installation Guide (Run Locally)
+
+### Prerequisites
+- [Node.js](https://nodejs.org/) (v18 or newer) — only used for the zero-dependency local static server (`server.js`). No `npm install` needed!
+
+### Steps
+1. **Clone this repository:**
+   ```bash
+   git clone https://github.com/Garry510/garryfit-ai.git
+   cd garryfit-ai
    ```
-*(Replace `<YOUR-USERNAME>` with your GitHub username.)*
+2. **Start the local server:**
+   - **Windows (one-click):** Double-click `start.bat`
+   - **Any OS (terminal):**
+     ```bash
+     node server.js
+     ```
+3. **Open in your browser:**
+   Visit `http://localhost:8080` in Chrome or Edge.
+
+> A local server is required because modern browsers restrict webcam access (`getUserMedia`), Service Workers, and ES module imports over `file://` URLs.
 
 ---
 
-## Step 2: Deploy to Netlify (Free HTTPS for Mobile Camera + PWA)
+## Deploy Your Own Copy on Netlify
+1. Fork or push this repository to your GitHub account.
+2. Sign in at [app.netlify.com](https://app.netlify.com) and click **Add new site → Import an existing project → GitHub**.
+3. Select the repository — `netlify.toml` automatically sets:
+   - **Publish directory:** `.`
+   - **Build command:** *(none required)*
+   - Required PWA headers for `sw.js` and `manifest.webmanifest`.
+4. Click **Deploy site** to get your own free `https://` URL (required for mobile camera access and PWA install).
 
-### Option A — Netlify Connected to GitHub (Recommended: Auto-updates on push)
-1. Sign in at [app.netlify.com](https://app.netlify.com).
-2. Click **Add new site → Import an existing project → GitHub**.
-3. Pick your `garryfit-ai` repository.
-4. Leave Build Command **blank** (Publish directory is already set to `.` via `netlify.toml`).
-5. Click **Deploy site** → you get a live `https://your-site.netlify.app` link!
-
-### Option B — Netlify Drop (Drag & Drop)
-1. Go to [app.netlify.com/drop](https://app.netlify.com/drop).
-2. Drag and drop the `fitcount-ai` folder.
-3. Done — instant `https://` link with `netlify.toml` headers applied!
+*(You can also drag and drop the repository folder directly at [app.netlify.com/drop](https://app.netlify.com/drop).)*
 
 ---
 
-## Step 3: Install on Mobile
-- **Android (Chrome):** Open your Netlify `https://` link → tap **Install** banner (or `⋮` → **Install app**).
-- **iPhone (Safari):** Open your Netlify `https://` link → tap **Share (`↑`) → Add to Home Screen**.
-- **Cache AI for Offline:** On Wi-Fi, open **Profile → Save AI for Offline** once (or simply start live camera once).
-
----
-
-## Running Locally on Windows
-Double-click `start.bat` or run:
-```powershell
-cd C:\Users\staya\.gemini\antigravity\scratch\fitcount-ai
-node server.js
-```
-Open `http://localhost:8080`.
-
-## Folder Structure
+## Project Structure
 ```text
-fitcount-ai/
-├── index.html              # Mobile-first PWA UI & Temp Profile controls
-├── styles.css              # Bottom-nav mobile layout & profile/offline styles
-├── manifest.webmanifest    # Installable PWA manifest
+garryfit-ai/
+├── index.html              # Mobile-first PWA UI
+├── styles.css              # Responsive layout, bottom nav & camera HUD
+├── manifest.webmanifest    # Installable PWA metadata
 ├── sw.js                   # Offline-first Service Worker (+ AI model caching)
-├── netlify.toml            # Netlify headers, MIME types & SPA config
-├── .gitignore              # Keeps repo clean for GitHub
+├── netlify.toml            # Netlify headers & SPA config
 ├── icons/
-│   ├── icon.svg
-│   ├── icon-maskable.svg
-│   └── logo-full.svg       # GarryFit AI horizontal brand logo
+│   ├── icon.svg            # App icon
+│   ├── icon-maskable.svg   # Android maskable icon
+│   └── logo-full.svg       # Horizontal GarryFit AI logo
 ├── js/
 │   ├── exercises.js        # 7 exercises & MET calorie formulas
-│   ├── pose.js             # MediaPipe Pose Landmarker + offline preloader + demo pose
-│   ├── counter.js          # Rep counter state machine & form scorer
-│   ├── storage.js          # Multi-user Temp Profiles & day-wise localStorage
+│   ├── pose.js             # MediaPipe Pose Landmarker, draw rects & offline cache
+│   ├── counter.js          # Rep counter state machine & form quality scorer
+│   ├── storage.js          # Multi-profile & day-wise localStorage manager
 │   ├── report.js           # Post-workout report & SVG tempo chart
-│   └── app.js              # Controller, Wake Lock, haptics, offline & PWA hooks
+│   └── app.js              # Controller, Wake Lock, haptics & PWA install
 ├── server.js               # Zero-dependency local static server
-├── start.bat               # Windows launcher
-└── README.md               # This guide
+├── start.bat               # Windows one-click launcher
+└── README.md               # This file
 ```
+
+## License
+Free to use, fork, and customize for personal or educational projects.
