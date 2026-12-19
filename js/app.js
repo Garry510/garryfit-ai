@@ -64,6 +64,9 @@ const state = {
   demoPhaseStartMs: 0,
   lastVideoTime: -1,
   lastDetectMs: 0,
+  introDemoRafId: null,
+  introDemoCancel: null,
+  cameraRunId: 0,
   audioCtx: null
 };
 
@@ -514,9 +517,107 @@ function runCountdown(onDone) {
   }, 750);
 }
 
+function stopIntroDemoOverlay() {
+  if (state.introDemoRafId) {
+    cancelAnimationFrame(state.introDemoRafId);
+    state.introDemoRafId = null;
+  }
+  if (typeof state.introDemoCancel === 'function') {
+    const fn = state.introDemoCancel;
+    state.introDemoCancel = null;
+    fn();
+  }
+  $('#introDemoOverlay')?.classList.add('is-hidden');
+}
+
+/**
+ * Plays a short animated exercise demo OVER the open camera before live tracking starts.
+ * Resolves after durationMs OR immediately when the user taps "Skip & Start Now".
+ */
+function playIntroDemoOverlay(ex, durationMs = 4600) {
+  stopIntroDemoOverlay();
+  const overlay = $('#introDemoOverlay');
+  const canvas = $('#introDemoCanvas');
+  const titleEl = $('#introDemoTitle');
+  const tipEl = $('#introDemoTip');
+  const timerEl = $('#introDemoTimerText');
+  const barEl = $('#introDemoProgressBar');
+  const phaseEl = $('#introDemoPhase');
+  const skipBtn = $('#btnSkipIntroDemo');
+
+  if (!overlay || !canvas) return Promise.resolve();
+
+  titleEl.textContent = ex.name;
+  tipEl.textContent = ex.cameraTip;
+  barEl.style.width = '0%';
+  timerEl.textContent = `Starting in ${Math.ceil(durationMs / 1000)}s`;
+  overlay.classList.remove('is-hidden');
+
+  const ctx = canvas.getContext('2d');
+  const startMs = performance.now();
+  const repPeriodMs = ex.id === 'high_knees' || ex.id === 'jumping_jacks' ? 1200 : 1900;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (state.introDemoRafId) {
+        cancelAnimationFrame(state.introDemoRafId);
+        state.introDemoRafId = null;
+      }
+      skipBtn?.removeEventListener('click', finish);
+      state.introDemoCancel = null;
+      overlay.classList.add('is-hidden');
+      resolve();
+    };
+
+    state.introDemoCancel = finish;
+    skipBtn?.addEventListener('click', finish);
+
+    const frame = () => {
+      if (settled) return;
+      const now = performance.now();
+      const elapsed = now - startMs;
+      const pct = Math.min(100, (elapsed / durationMs) * 100);
+      const remainSec = Math.max(0, Math.ceil((durationMs - elapsed) / 1000));
+
+      barEl.style.width = `${pct.toFixed(1)}%`;
+      timerEl.textContent = remainSec > 0 ? `Starting in ${remainSec}s` : 'Starting...';
+
+      const phaseT = (elapsed % repPeriodMs) / repPeriodMs;
+      const lm = generateDemoPose(ex.id, phaseT);
+      drawPoseOverlay(ctx, canvas.width, canvas.height, lm, {
+        accentColor: ex.accent,
+        goodForm: true,
+        mirror: false,
+        darkBg: true
+      });
+      if (phaseEl) {
+        const isPeak = phaseT > 0.35 && phaseT < 0.65;
+        if (ex.id === 'jumping_jacks') phaseEl.textContent = isPeak ? 'OPEN WIDE' : 'CLOSE IN';
+        else if (ex.id === 'high_knees') phaseEl.textContent = isPeak ? 'KNEE HIGH' : 'SWITCH LEG';
+        else if (ex.id === 'shoulder_press') phaseEl.textContent = isPeak ? 'PRESS UP' : 'LOWER DOWN';
+        else if (ex.id === 'bicep_curls') phaseEl.textContent = isPeak ? 'CURL UP' : 'EXTEND';
+        else phaseEl.textContent = isPeak ? 'HOLD LOW' : 'DRIVE UP';
+      }
+
+      if (elapsed >= durationMs) {
+        finish();
+        return;
+      }
+      state.introDemoRafId = requestAnimationFrame(frame);
+    };
+
+    state.introDemoRafId = requestAnimationFrame(frame);
+  });
+}
+
 function stopLiveEngine(clearCanvas = false) {
+  state.cameraRunId += 1;
   state.running = false;
   state.countdownActive = false;
+  stopIntroDemoOverlay();
   cancelAnimationFrame(state.rafId);
   clearInterval(state.timerInterval);
   state.rafId = null;
@@ -549,6 +650,7 @@ async function startCameraTracking() {
   stopLiveEngine(true);
 
   const ex = getExerciseById(state.activeExerciseId);
+  const runId = ++state.cameraRunId;
   state.counter.setExercise(ex);
   state.mode = 'camera';
   setAiStatus('Starting camera...', 'is-warn');
@@ -569,6 +671,11 @@ async function startCameraTracking() {
       },
       audio: false
     });
+    if (runId !== state.cameraRunId) {
+      state.stream.getTracks().forEach((t) => t.stop());
+      state.stream = null;
+      return;
+    }
     const video = $('#webcamVideo');
     video.srcObject = state.stream;
     video.classList.toggle('is-mirrored', shouldMirrorVideo());
@@ -582,25 +689,38 @@ async function startCameraTracking() {
   }
 
   $('#stageIdleOverlay').classList.add('is-hidden');
+  setAiStatus('Quick Demo...', 'is-demo');
+
+  // Run the quick exercise demo OVER the open camera while AI model loads in parallel
+  const modelPromise = loadPoseLandmarker((msg) => {
+    setAiStatus(msg, 'is-warn');
+  }).then(
+    (landmarker) => ({ ok: true, landmarker }),
+    (err) => ({ ok: false, err })
+  );
+
+  await playIntroDemoOverlay(ex, 4600);
+  if (runId !== state.cameraRunId) return;
+
   $('#stageHudTop').classList.remove('is-hidden');
   $('#stageHudBottom').classList.remove('is-hidden');
   $('#stageRepBadge').classList.remove('is-hidden');
-  updateLiveHUD('--', ex.startPhase || 'READY', 'Loading AI pose model...', true);
+  updateLiveHUD('--', ex.startPhase || 'READY', 'Preparing live AI...', true);
 
-  try {
-    state.landmarker = await loadPoseLandmarker((msg) => {
-      setAiStatus(msg, 'is-warn');
-      updateLiveHUD('', '', msg, true);
-    });
-  } catch (err) {
+  const modelResult = await modelPromise;
+  if (runId !== state.cameraRunId) return;
+
+  if (!modelResult.ok) {
     setAiStatus('Model failed — Manual OK', 'is-warn');
     showToast('Could not load AI model (check internet). You can use Demo or +1 Rep.');
-    console.warn(err);
+    console.warn(modelResult.err);
     state.running = true;
     state.mode = 'manual';
     startSessionTimer();
     return;
   }
+
+  state.landmarker = modelResult.landmarker;
 
   setAiStatus('AI Tracking Live', 'is-live');
   state.running = true;

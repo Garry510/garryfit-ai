@@ -181,6 +181,24 @@
                   </div>
                 </div>
 
+                <!-- Starting Demo Overlay (plays briefly when Live Camera opens) -->
+                <div class="intro-demo-overlay is-hidden" id="introDemoOverlay" role="status" aria-live="polite">
+                  <div class="intro-demo-card">
+                    <div class="intro-demo-top">
+                      <span class="pill-badge pill-success">Quick Start Demo</span>
+                      <span class="intro-demo-timer" id="introDemoTimerText">Starting in 5s</span>
+                    </div>
+                    <h3 id="introDemoTitle">Push-Ups</h3>
+                    <div class="intro-demo-canvas-wrap">
+                      <canvas id="introDemoCanvas" width="320" height="210"></canvas>
+                      <span class="intro-phase-pill" id="introDemoPhase">DOWN → UP</span>
+                    </div>
+                    <p class="intro-demo-tip" id="introDemoTip">Place camera to your side so joints stay visible.</p>
+                    <div class="intro-demo-progress"><div id="introDemoProgressBar"></div></div>
+                    <button type="button" class="btn btn-primary btn-sm" id="btnSkipIntroDemo">Skip &amp; Start Now →</button>
+                  </div>
+                </div>
+
                 <!-- 3-2-1 Countdown Overlay -->
                 <div class="countdown-overlay is-hidden" id="countdownOverlay">
                   <div class="countdown-num" id="countdownNumber">3</div>
