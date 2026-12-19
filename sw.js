@@ -7,18 +7,20 @@
  *   live AI webcam tracking also works completely offline.
  */
 
-const CACHE_NAME = 'garryfit-ai-v11';
+const CACHE_NAME = 'garryfit-ai-v12';
 const MODEL_CACHE = 'fitcount-ai-model-v1';
 
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './styles.css?v=12',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-maskable.svg',
   './icons/logo-full.svg',
   './js/app.js',
+  './js/app.js?v=12',
   './js/exercises.js',
   './js/pose.js',
   './js/counter.js',
@@ -74,38 +76,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Offline-safe navigation fallback
+  // Offline-safe navigation fallback (network-first so mobile always gets latest updates!)
   if (req.mode === 'navigate') {
     event.respondWith(
-      caches.match('./index.html').then((cached) => {
-        const network = fetch(req)
-          .then((res) => {
-            if (res && res.ok) {
-              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', res.clone()));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || network;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', res.clone()));
+          }
+          return res;
+        })
+        .catch(() => caches.match('./index.html'))
     );
     return;
   }
 
-  // Same-origin app shell: cache-first with background update
+  // Same-origin app shell: network-first when online (prevents stale CSS/logo mismatch),
+  // instant cache fallback when offline
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.ok) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, res.clone()));
-            }
-            return res;
-          })
-          .catch(() => cached || caches.match('./index.html'));
-        return cached || networkFetch;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, res.clone()));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
     );
   }
 });

@@ -1739,3 +1739,59 @@ code {
   45% { transform: scale(1.12); }
   100% { transform: scale(1); }
 }
+
+/* Bulletproof inline SVG brand logo (always visible on mobile & desktop) */
+.brand {
+  display: flex !important;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+  visibility: visible !important;
+}
+.brand-emblem {
+  display: block;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+.brand-wordmark {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+.brand-wordmark-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.brand-name {
+  font-size: 1.16rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+.brand-ai-pill {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+  line-height: 1.1;
+}
+@media (max-width: 768px) {
+  .brand { order: 1; margin-right: auto; gap: 7px; }
+  .header-right-actions { order: 2; }
+  .nav-tabs { order: 3; }
+  .brand-emblem { width: 34px; height: 34px; }
+  .brand-name { font-size: 1.06rem; }
+  .brand-sub { display: none; }
+}
+@media (max-width: 380px) {
+  .brand-emblem { width: 30px; height: 30px; }
+  .brand-name { font-size: 0.96rem; }
+  .brand-ai-pill { font-size: 0.58rem; padding: 1px 4px; }
+}
