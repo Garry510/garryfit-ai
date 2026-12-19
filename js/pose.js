@@ -356,24 +356,38 @@ function roundRect(ctx, x, y, w, h, r) {
 export function drawHumanDemoFigure(ctx, width, height, landmarks, options = {}) {
   const {
     accentColor = '#22c55e',
-    exerciseId = 'pushups'
+    exerciseId = 'pushups',
+    phaseT = 0,
+    demoReps = 0
   } = options;
+
+  const wave = 0.5 - 0.5 * Math.cos(phaseT * Math.PI * 2);
+  const atPeak = wave > 0.72;
 
   ctx.clearRect(0, 0, width, height);
 
   // Soft studio backdrop gradient
   const bg = ctx.createRadialGradient(width * 0.5, height * 0.36, 12, width * 0.5, height * 0.5, width * 0.68);
-  bg.addColorStop(0, '#162742');
+  bg.addColorStop(0, atPeak ? '#1a324f' : '#162742');
   bg.addColorStop(1, '#080f1c');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Clean gym mat / floor line
+  // Clean gym mat / floor line + subtle ripple at peak effort
   const floorY = height * 0.87;
   ctx.save();
-  ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+  ctx.fillStyle = atPeak ? 'rgba(34, 197, 94, 0.28)' : 'rgba(34, 197, 94, 0.14)';
   roundRect(ctx, width * 0.08, floorY - 3, width * 0.84, 6, 3);
   ctx.fill();
+  if (atPeak) {
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.28 * (wave - 0.7) / 0.3;
+    ctx.lineWidth = 2;
+    const rw = width * (0.28 + (wave - 0.7) * 0.6);
+    ctx.beginPath();
+    ctx.ellipse(width * 0.5, floorY, rw, 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.restore();
 
   if (!landmarks || landmarks.length < 29) return;
@@ -571,32 +585,58 @@ export function drawHumanDemoFigure(ctx, width, height, landmarks, options = {})
   ctx.moveTo(headCenter.x - headR * 0.86, headCenter.y - headR * 0.36);
   ctx.quadraticCurveTo(headCenter.x, headCenter.y - headR * 0.5, headCenter.x + headR * 0.86, headCenter.y - headR * 0.36);
   ctx.stroke();
-  // Cute eyes & confident smile
-  ctx.fillStyle = '#0f172a';
-  if (isSideView) {
-    ctx.beginPath();
-    ctx.arc(headCenter.x + headR * 0.36, headCenter.y - headR * 0.02, Math.max(1.8, headR * 0.11), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#7c3f2c';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(headCenter.x + headR * 0.3, headCenter.y + headR * 0.2, headR * 0.26, 0.15, Math.PI * 0.55);
-    ctx.stroke();
-  } else {
-    const eyeY = headCenter.y - headR * 0.02;
-    const eyeDx = headR * 0.32;
-    const eyeR = Math.max(1.8, headR * 0.11);
-    ctx.beginPath();
-    ctx.arc(headCenter.x - eyeDx, eyeY, eyeR, 0, Math.PI * 2);
-    ctx.arc(headCenter.x + eyeDx, eyeY, eyeR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#7c3f2c';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(headCenter.x, headCenter.y + headR * 0.15, headR * 0.32, 0.2, Math.PI - 0.2);
-    ctx.stroke();
-  }
-  ctx.restore();
+    // Cute eyes & dynamic expression (determined effort at peak, smile otherwise)
+    ctx.fillStyle = '#0f172a';
+    if (isSideView) {
+      ctx.beginPath();
+      ctx.arc(headCenter.x + headR * 0.36, headCenter.y - headR * 0.02, Math.max(1.8, headR * 0.11), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#7c3f2c';
+      ctx.lineWidth = 1.8;
+      if (atPeak) {
+        // Focused "O" / grit effort mouth
+        ctx.beginPath();
+        ctx.ellipse(headCenter.x + headR * 0.36, headCenter.y + headR * 0.25, headR * 0.12, headR * 0.09, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(headCenter.x + headR * 0.3, headCenter.y + headR * 0.2, headR * 0.26, 0.15, Math.PI * 0.55);
+        ctx.stroke();
+      }
+    } else {
+      const eyeY = headCenter.y - headR * 0.02;
+      const eyeDx = headR * 0.32;
+      const eyeR = Math.max(1.8, headR * 0.11);
+      ctx.beginPath();
+      ctx.arc(headCenter.x - eyeDx, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.arc(headCenter.x + eyeDx, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#7c3f2c';
+      ctx.lineWidth = 1.8;
+      if (atPeak) {
+        // Energized open grin at peak rep
+        ctx.fillStyle = '#7c3f2c';
+        ctx.beginPath();
+        ctx.arc(headCenter.x, headCenter.y + headR * 0.2, headR * 0.24, 0, Math.PI);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(headCenter.x, headCenter.y + headR * 0.15, headR * 0.32, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+    }
+    // Cute animated sweat droplet during peak effort
+    if (atPeak) {
+      ctx.fillStyle = '#38bdf8';
+      const dx = isSideView ? headCenter.x - headR * 0.52 : headCenter.x + headR * 0.92;
+      const dy = headCenter.y - headR * 0.2 + (wave - 0.72) * 14;
+      ctx.beginPath();
+      ctx.moveTo(dx, dy - 5);
+      ctx.quadraticCurveTo(dx + 4, dy + 1, dx, dy + 4);
+      ctx.quadraticCurveTo(dx - 4, dy + 1, dx, dy - 5);
+      ctx.fill();
+    }
+    ctx.restore();
 
   // 4) Front leg & arms (rendered on top of torso for natural overlap)
   if (isSideView) {
@@ -622,6 +662,46 @@ export function drawHumanDemoFigure(ctx, width, height, landmarks, options = {})
     drawLimb(re, rw, armThick * 0.86, skinFront);
     drawHand(rw, skinFront);
   }
+
+  // Subtle live effort corner counter inside demo canvas
+  if (demoReps > 0) {
+    ctx.save();
+    ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+    const label = `REP ${demoReps}`;
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(7, 12, 22, 0.78)';
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, width - tw - 24, 10, tw + 16, 22, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(label, width - tw - 16, 25);
+    ctx.restore();
+  }
+
+  // Animated directional motion chevron (no joint dots!)
+  ctx.save();
+  const goingDown = phaseT < 0.5;
+  const arrowX = width * 0.11;
+  const arrowY = height * (goingDown ? 0.38 + wave * 0.24 : 0.62 - (1 - wave) * 0.24);
+  ctx.strokeStyle = accentColor;
+  ctx.globalAlpha = 0.75;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (goingDown) {
+    ctx.moveTo(arrowX - 6, arrowY - 4);
+    ctx.lineTo(arrowX, arrowY + 3);
+    ctx.lineTo(arrowX + 6, arrowY - 4);
+  } else {
+    ctx.moveTo(arrowX - 6, arrowY + 4);
+    ctx.lineTo(arrowX, arrowY - 3);
+    ctx.lineTo(arrowX + 6, arrowY + 4);
+  }
+  ctx.stroke();
+  ctx.restore();
 
   // Remove unused vars
   void torsoLen;

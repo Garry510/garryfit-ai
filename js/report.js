@@ -12,7 +12,8 @@ export function buildSessionReport({
   repDurations = [],
   repScores = [],
   profile,
-  mode = 'camera'
+  mode = 'camera',
+  isNewBest = false
 }) {
   const safeDuration = Math.max(1, Math.round(durationSec));
   const calories = estimateCalories(exercise, completedReps, safeDuration, profile?.weightKg || 70);
@@ -50,7 +51,8 @@ export function buildSessionReport({
     heartRateZone: hr.zone,
     muscles: exercise.muscles,
     repDurations: validDurs,
-    mode
+    mode,
+    isNewBest
   };
 }
 
@@ -131,6 +133,7 @@ export function renderReportHTML(report, nextExercise = null) {
         <span class="pill-badge ${goalHit ? 'pill-success' : 'pill-warn'}">
           ${isFree ? 'Free Count Saved' : goalHit ? 'Target Completed' : 'Session Saved'}
         </span>
+        ${report.isNewBest ? `<span class="pill-badge pill-gold">🏆 New Personal Best!</span>` : ''}
         <span class="pill-badge pill-muted">
           ${report.mode === 'demo' ? 'Demo Simulation' : report.mode === 'manual' ? 'Manual Count' : 'Live AI Camera'}
         </span>

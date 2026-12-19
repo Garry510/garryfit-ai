@@ -478,11 +478,71 @@ function triggerRepFlash(count) {
   flash.textContent = `${count}`;
   flash.classList.remove('is-hidden');
   flash.style.animation = 'none';
-  // Force reflow to restart animation
   void flash.offsetWidth;
   flash.style.animation = '';
   clearTimeout(triggerRepFlash._t);
   triggerRepFlash._t = setTimeout(() => flash.classList.add('is-hidden'), 520);
+
+  // Subtle bounce on live rep badge & progress ring
+  for (const el of [$('#stageRepBadge'), $('.counter-ring-box')]) {
+    if (!el) continue;
+    el.classList.remove('is-rep-bounce');
+    void el.offsetWidth;
+    el.classList.add('is-rep-bounce');
+  }
+}
+
+let confettiRafId = null;
+function launchConfetti() {
+  const canvas = $('#confettiCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = (canvas.width = window.innerWidth);
+  const h = (canvas.height = window.innerHeight);
+  canvas.classList.remove('is-hidden');
+  cancelAnimationFrame(confettiRafId);
+
+  const colors = ['#22c55e', '#4ade80', '#38bdf8', '#f59e0b', '#f8fafc', '#a78bfa'];
+  const particles = Array.from({ length: 56 }, () => ({
+    x: w * (0.25 + Math.random() * 0.5),
+    y: h * 0.32,
+    vx: (Math.random() - 0.5) * 10,
+    vy: -6 - Math.random() * 9,
+    size: 5 + Math.random() * 6,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.25,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    life: 1
+  }));
+
+  const step = () => {
+    ctx.clearRect(0, 0, w, h);
+    let alive = false;
+    for (const p of particles) {
+      p.vy += 0.28;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vrot;
+      p.life -= 0.014;
+      if (p.life > 0 && p.y < h + 20) {
+        alive = true;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
+        ctx.restore();
+      }
+    }
+    if (alive) {
+      confettiRafId = requestAnimationFrame(step);
+    } else {
+      ctx.clearRect(0, 0, w, h);
+      canvas.classList.add('is-hidden');
+    }
+  };
+  confettiRafId = requestAnimationFrame(step);
 }
 
 function onRepCounted(count) {
@@ -497,6 +557,20 @@ function onRepCounted(count) {
     vibrate([80, 60, 140]);
     speak(`Target reached! ${count} completed. Great job!`);
     setTimeout(() => finishAndShowReport(), 450);
+  } else if (!state.freeMode) {
+    const left = target - count;
+    if (target >= 8 && count === Math.floor(target / 2)) {
+      speak(`${count}! Halfway there!`);
+    } else if (left === 1) {
+      speak('Last one!');
+    } else if (left === 3 && target >= 8) {
+      speak(`${count}! Three left!`);
+    } else {
+      speak(String(count));
+    }
+  } else if (count > 0 && count % 10 === 0) {
+    playCompleteChord();
+    speak(`${count} reps! Keep going!`);
   } else {
     speak(String(count));
   }
@@ -559,15 +633,20 @@ function stopIntroDemoOverlay() {
  * Plays a short animated exercise demo OVER the open camera before live tracking starts.
  * Resolves after durationMs OR immediately when the user taps "Skip & Start Now".
  */
-function playIntroDemoOverlay(ex, durationMs = 4600) {
+function playIntroDemoOverlay(ex, durationMs = 5200) {
   stopIntroDemoOverlay();
   const overlay = $('#introDemoOverlay');
   const canvas = $('#introDemoCanvas');
+  const tapArea = $('#introDemoTapArea');
   const titleEl = $('#introDemoTitle');
   const tipEl = $('#introDemoTip');
+  const repBadge = $('#introDemoRepBadge');
   const timerEl = $('#introDemoTimerText');
   const barEl = $('#introDemoProgressBar');
   const phaseEl = $('#introDemoPhase');
+  const pauseBadge = $('#introPauseBadge');
+  const pauseBtn = $('#btnPauseIntroDemo');
+  const speedBtn = $('#btnSpeedIntroDemo');
   const skipBtn = $('#btnSkipIntroDemo');
 
   if (!overlay || !canvas) return Promise.resolve();
@@ -575,15 +654,37 @@ function playIntroDemoOverlay(ex, durationMs = 4600) {
   titleEl.textContent = ex.name;
   tipEl.textContent = ex.cameraTip;
   barEl.style.width = '0%';
+  repBadge.textContent = 'Quick Demo · 0';
   timerEl.textContent = `Starting in ${Math.ceil(durationMs / 1000)}s`;
+  pauseBadge?.classList.add('is-hidden');
+  if (pauseBtn) pauseBtn.textContent = 'Pause';
+  if (speedBtn) speedBtn.textContent = '1x';
   overlay.classList.remove('is-hidden');
 
   const ctx = canvas.getContext('2d');
-  const startMs = performance.now();
   const repPeriodMs = ex.id === 'high_knees' || ex.id === 'jumping_jacks' ? 1200 : 1900;
 
   return new Promise((resolve) => {
     let settled = false;
+    let paused = false;
+    let speed = 1;
+    let elapsedAnim = 0;
+    let elapsedCountdown = 0;
+    let lastNow = performance.now();
+    let lastRepIdx = 0;
+
+    const togglePause = () => {
+      paused = !paused;
+      pauseBadge?.classList.toggle('is-hidden', !paused);
+      if (pauseBtn) pauseBtn.textContent = paused ? 'Play' : 'Pause';
+      if (!paused) lastNow = performance.now();
+    };
+
+    const toggleSpeed = () => {
+      speed = speed === 1 ? 0.6 : 1;
+      if (speedBtn) speedBtn.textContent = speed === 1 ? '1x' : '0.6x';
+    };
+
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -592,6 +693,9 @@ function playIntroDemoOverlay(ex, durationMs = 4600) {
         state.introDemoRafId = null;
       }
       skipBtn?.removeEventListener('click', finish);
+      pauseBtn?.removeEventListener('click', togglePause);
+      speedBtn?.removeEventListener('click', toggleSpeed);
+      tapArea?.removeEventListener('click', togglePause);
       state.introDemoCancel = null;
       overlay.classList.add('is-hidden');
       resolve();
@@ -599,23 +703,41 @@ function playIntroDemoOverlay(ex, durationMs = 4600) {
 
     state.introDemoCancel = finish;
     skipBtn?.addEventListener('click', finish);
+    pauseBtn?.addEventListener('click', togglePause);
+    speedBtn?.addEventListener('click', toggleSpeed);
+    tapArea?.addEventListener('click', togglePause);
 
     const frame = () => {
       if (settled) return;
       const now = performance.now();
-      const elapsed = now - startMs;
-      const pct = Math.min(100, (elapsed / durationMs) * 100);
-      const remainSec = Math.max(0, Math.ceil((durationMs - elapsed) / 1000));
+      const dt = Math.min(80, Math.max(0, now - lastNow));
+      lastNow = now;
 
+      if (!paused) {
+        elapsedAnim += dt * speed;
+        elapsedCountdown += dt;
+      }
+
+      const pct = Math.min(100, (elapsedCountdown / durationMs) * 100);
+      const remainSec = Math.max(0, Math.ceil((durationMs - elapsedCountdown) / 1000));
       barEl.style.width = `${pct.toFixed(1)}%`;
-      timerEl.textContent = remainSec > 0 ? `Starting in ${remainSec}s` : 'Starting...';
+      timerEl.textContent = paused ? 'Paused — tap Play' : remainSec > 0 ? `Starting in ${remainSec}s` : 'Starting...';
 
-      const phaseT = (elapsed % repPeriodMs) / repPeriodMs;
+      const repIdx = Math.floor(elapsedAnim / repPeriodMs);
+      if (repIdx > lastRepIdx) {
+        lastRepIdx = repIdx;
+        repBadge.textContent = `Quick Demo · ${repIdx}`;
+      }
+
+      const phaseT = (elapsedAnim % repPeriodMs) / repPeriodMs;
       const lm = generateDemoPose(ex.id, phaseT);
       drawHumanDemoFigure(ctx, canvas.width, canvas.height, lm, {
         accentColor: ex.accent,
-        exerciseId: ex.id
+        exerciseId: ex.id,
+        phaseT,
+        demoReps: repIdx
       });
+
       if (phaseEl) {
         const isPeak = phaseT > 0.35 && phaseT < 0.65;
         if (ex.id === 'jumping_jacks') phaseEl.textContent = isPeak ? 'OPEN WIDE' : 'CLOSE IN';
@@ -625,7 +747,7 @@ function playIntroDemoOverlay(ex, durationMs = 4600) {
         else phaseEl.textContent = isPeak ? 'HOLD LOW' : 'DRIVE UP';
       }
 
-      if (elapsed >= durationMs) {
+      if (!paused && elapsedCountdown >= durationMs) {
         finish();
         return;
       }
@@ -891,6 +1013,11 @@ function finishAndShowReport() {
 
   stopLiveEngine(false);
 
+  const prevBest = state.sessions
+    .filter((s) => s.exerciseId === ex.id)
+    .reduce((max, s) => Math.max(max, s.completedReps || 0), 0);
+  const isNewBest = completedReps > 0 && completedReps > prevBest;
+
   const report = buildSessionReport({
     exercise: ex,
     targetReps,
@@ -899,7 +1026,8 @@ function finishAndShowReport() {
     repDurations: state.counter.repDurations,
     repScores: state.counter.repScores,
     profile: state.profile,
-    mode: sessionMode
+    mode: sessionMode,
+    isNewBest
   });
 
   if (completedReps > 0) {
@@ -927,6 +1055,9 @@ function finishAndShowReport() {
 
   $('#reportModalContent').innerHTML = renderReportHTML(report, nextEx);
   $('#reportModal').classList.remove('is-hidden');
+  if (completedReps > 0 && (isNewBest || targetReps === 0 || completedReps >= targetReps)) {
+    launchConfetti();
+  }
 
   // Reset counter for next run
   state.counter.setExercise(ex);

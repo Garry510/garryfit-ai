@@ -182,21 +182,26 @@
                   </div>
                 </div>
 
-                <!-- Starting Demo Overlay (plays briefly when Live Camera opens) -->
+                <!-- Starting Demo Overlay (interactive quick demo over open camera) -->
                 <div class="intro-demo-overlay is-hidden" id="introDemoOverlay" role="status" aria-live="polite">
                   <div class="intro-demo-card">
                     <div class="intro-demo-top">
-                      <span class="pill-badge pill-success">Quick Start Demo</span>
+                      <span class="pill-badge pill-success" id="introDemoRepBadge">Quick Demo · 0</span>
                       <span class="intro-demo-timer" id="introDemoTimerText">Starting in 5s</span>
                     </div>
                     <h3 id="introDemoTitle">Push-Ups</h3>
-                    <div class="intro-demo-canvas-wrap">
+                    <div class="intro-demo-canvas-wrap" id="introDemoTapArea" title="Tap to Pause / Play">
                       <canvas id="introDemoCanvas" width="320" height="210"></canvas>
                       <span class="intro-phase-pill" id="introDemoPhase">DOWN → UP</span>
+                      <span class="intro-pause-badge is-hidden" id="introPauseBadge">PAUSED</span>
                     </div>
                     <p class="intro-demo-tip" id="introDemoTip">Place camera to your side so joints stay visible.</p>
                     <div class="intro-demo-progress"><div id="introDemoProgressBar"></div></div>
-                    <button type="button" class="btn btn-primary btn-sm" id="btnSkipIntroDemo">Skip &amp; Start Now →</button>
+                    <div class="intro-demo-actions">
+                      <button type="button" class="btn btn-secondary btn-sm" id="btnPauseIntroDemo">Pause</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btnSpeedIntroDemo">1x</button>
+                      <button type="button" class="btn btn-primary btn-sm" id="btnSkipIntroDemo">Start Now →</button>
+                    </div>
                   </div>
                 </div>
 
@@ -526,6 +531,9 @@
       <div id="reportModalContent"></div>
     </div>
   </div>
+
+  <!-- CELEBRATION CONFETTI LAYER -->
+  <canvas id="confettiCanvas" class="confetti-canvas is-hidden" aria-hidden="true"></canvas>
 
   <!-- TOAST -->
   <div class="toast is-hidden" id="toastMsg"></div>
