@@ -350,6 +350,285 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 /**
+ * Draw a friendly, smooth, emoji-style animated human body figure for the
+ * Quick Start Demo overlay — NO technical joint dots or skeleton points!
+ */
+export function drawHumanDemoFigure(ctx, width, height, landmarks, options = {}) {
+  const {
+    accentColor = '#22c55e',
+    exerciseId = 'pushups'
+  } = options;
+
+  ctx.clearRect(0, 0, width, height);
+
+  // Soft studio backdrop gradient
+  const bg = ctx.createRadialGradient(width * 0.5, height * 0.36, 12, width * 0.5, height * 0.5, width * 0.68);
+  bg.addColorStop(0, '#162742');
+  bg.addColorStop(1, '#080f1c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Clean gym mat / floor line
+  const floorY = height * 0.87;
+  ctx.save();
+  ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+  roundRect(ctx, width * 0.08, floorY - 3, width * 0.84, 6, 3);
+  ctx.fill();
+  ctx.restore();
+
+  if (!landmarks || landmarks.length < 29) return;
+
+  const isSideView = exerciseId === 'pushups' || exerciseId === 'squats' || exerciseId === 'lunges';
+  const hasDumbbells = exerciseId === 'bicep_curls' || exerciseId === 'shoulder_press';
+
+  const px = (idx) => ({
+    x: landmarks[idx].x * width,
+    y: landmarks[idx].y * height
+  });
+
+  const ls = px(LM.LEFT_SHOULDER);
+  const rs = px(LM.RIGHT_SHOULDER);
+  const le = px(LM.LEFT_ELBOW);
+  const re = px(LM.RIGHT_ELBOW);
+  const lw = px(LM.LEFT_WRIST);
+  const rw = px(LM.RIGHT_WRIST);
+  const lh = px(LM.LEFT_HIP);
+  const rh = px(LM.RIGHT_HIP);
+  const lk = px(LM.LEFT_KNEE);
+  const rk = px(LM.RIGHT_KNEE);
+  const la = px(LM.LEFT_ANKLE);
+  const ra = px(LM.RIGHT_ANKLE);
+  const nose = px(LM.NOSE);
+
+  const skinFront = '#f7cba4';
+  const skinBack = '#dfa980';
+  const pantsFront = '#334155';
+  const pantsBack = '#1e293b';
+  const shoeWhite = '#f1f5f9';
+  const unit = Math.min(width, height);
+
+  const drawLimb = (a, b, thickness, color) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = thickness;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawSneaker = (ankle, isRight) => {
+    ctx.save();
+    const sw = unit * 0.095;
+    const sh = unit * 0.044;
+    const ox = isSideView ? sw * 0.25 : isRight ? sw * 0.14 : -sw * 0.14;
+    ctx.fillStyle = shoeWhite;
+    ctx.beginPath();
+    ctx.ellipse(ankle.x + ox, ankle.y + sh * 0.1, sw * 0.56, sh * 0.56, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.ellipse(ankle.x + ox, ankle.y + sh * 0.38, sw * 0.54, sh * 0.24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const drawHand = (wrist, color) => {
+    ctx.save();
+    if (hasDumbbells) {
+      const barW = unit * 0.075;
+      const plateH = unit * 0.056;
+      const plateW = unit * 0.024;
+      ctx.fillStyle = '#94a3b8';
+      roundRect(ctx, wrist.x - barW * 0.5, wrist.y - 3, barW, 6, 3);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      roundRect(ctx, wrist.x - barW * 0.5 - plateW * 0.4, wrist.y - plateH * 0.5, plateW, plateH, 4);
+      ctx.fill();
+      ctx.stroke();
+      roundRect(ctx, wrist.x + barW * 0.5 - plateW * 0.6, wrist.y - plateH * 0.5, plateW, plateH, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(wrist.x, wrist.y, unit * 0.032, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Ground shadow under hips/feet
+  const midAnkleX = (la.x + ra.x) / 2;
+  const shadowX = exerciseId === 'pushups' ? (ls.x + la.x) / 2 : midAnkleX;
+  const shadowW = exerciseId === 'pushups' ? width * 0.54 : width * 0.28;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(shadowX, floorY + 1, shadowW * 0.5, unit * 0.028, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const legThick = unit * 0.072;
+  const armThick = unit * 0.054;
+
+  // 1) Back leg & arm for clean 3D depth on side views
+  if (isSideView) {
+    drawLimb(rh, rk, legThick * 0.96, pantsBack);
+    drawLimb(rk, ra, legThick * 0.84, pantsBack);
+    drawSneaker(ra, true);
+    drawLimb(rs, re, armThick * 0.92, '#1f2937');
+    drawLimb(re, rw, armThick * 0.84, skinBack);
+    drawHand(rw, skinBack);
+  } else {
+    drawLimb(lh, lk, legThick, pantsFront);
+    drawLimb(lk, la, legThick * 0.86, pantsFront);
+    drawSneaker(la, false);
+    drawLimb(rh, rk, legThick, pantsFront);
+    drawLimb(rk, ra, legThick * 0.86, pantsFront);
+    drawSneaker(ra, true);
+  }
+
+  // 2) Torso / sporty t-shirt
+  const midS = { x: (ls.x + rs.x) / 2, y: (ls.y + rs.y) / 2 };
+  const midH = { x: (lh.x + rh.x) / 2, y: (lh.y + rh.y) / 2 };
+  const torsoLen = Math.max(20, Math.hypot(midS.x - midH.x, midS.y - midH.y));
+  ctx.save();
+  if (isSideView) {
+    // Chunky rounded capsule torso along spine
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = unit * 0.145;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(midH.x, midH.y);
+    ctx.lineTo(midS.x, midS.y);
+    ctx.stroke();
+    // Shorts cap at hip
+    ctx.fillStyle = pantsFront;
+    ctx.beginPath();
+    ctx.arc(midH.x, midH.y, unit * 0.068, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Broad athletic shirt polygon for front view
+    const halfS = Math.max(unit * 0.095, Math.abs(rs.x - ls.x) * 0.56);
+    const halfH = Math.max(unit * 0.072, Math.abs(rh.x - lh.x) * 0.58);
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.moveTo(midS.x - halfS, midS.y - unit * 0.015);
+    ctx.lineTo(midS.x + halfS, midS.y - unit * 0.015);
+    ctx.lineTo(midH.x + halfH, midH.y + unit * 0.018);
+    ctx.lineTo(midH.x - halfH, midH.y + unit * 0.018);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = unit * 0.04;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    // Shorts band
+    ctx.fillStyle = pantsFront;
+    roundRect(ctx, midH.x - halfH - 2, midH.y - unit * 0.01, (halfH + 2) * 2, unit * 0.088, unit * 0.032);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Subtle white athletic stripe on shirt
+  ctx.save();
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(midS.x + (midH.x - midS.x) * 0.35, midS.y + (midH.y - midS.y) * 0.35);
+  ctx.lineTo(midS.x + (midH.x - midS.x) * 0.62, midS.y + (midH.y - midS.y) * 0.62);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3) Emoji-style friendly head with headband
+  const headR = Math.max(12, Math.min(26, unit * 0.086));
+  const headCenter = isSideView
+    ? { x: nose.x - headR * 0.1, y: nose.y }
+    : { x: nose.x, y: nose.y };
+
+  ctx.save();
+  // Head circle
+  ctx.fillStyle = skinFront;
+  ctx.beginPath();
+  ctx.arc(headCenter.x, headCenter.y, headR, 0, Math.PI * 2);
+  ctx.fill();
+  // Hair cap
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(headCenter.x, headCenter.y - headR * 0.12, headR * 0.96, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.fill();
+  // Sporty headband matching exercise accent
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = Math.max(3, headR * 0.24);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(headCenter.x - headR * 0.86, headCenter.y - headR * 0.36);
+  ctx.quadraticCurveTo(headCenter.x, headCenter.y - headR * 0.5, headCenter.x + headR * 0.86, headCenter.y - headR * 0.36);
+  ctx.stroke();
+  // Cute eyes & confident smile
+  ctx.fillStyle = '#0f172a';
+  if (isSideView) {
+    ctx.beginPath();
+    ctx.arc(headCenter.x + headR * 0.36, headCenter.y - headR * 0.02, Math.max(1.8, headR * 0.11), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7c3f2c';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(headCenter.x + headR * 0.3, headCenter.y + headR * 0.2, headR * 0.26, 0.15, Math.PI * 0.55);
+    ctx.stroke();
+  } else {
+    const eyeY = headCenter.y - headR * 0.02;
+    const eyeDx = headR * 0.32;
+    const eyeR = Math.max(1.8, headR * 0.11);
+    ctx.beginPath();
+    ctx.arc(headCenter.x - eyeDx, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.arc(headCenter.x + eyeDx, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7c3f2c';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(headCenter.x, headCenter.y + headR * 0.15, headR * 0.32, 0.2, Math.PI - 0.2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4) Front leg & arms (rendered on top of torso for natural overlap)
+  if (isSideView) {
+    drawLimb(lh, lk, legThick, pantsFront);
+    drawLimb(lk, la, legThick * 0.88, pantsFront);
+    drawSneaker(la, false);
+    const lMid = { x: (ls.x + le.x) * 0.5, y: (ls.y + le.y) * 0.5 };
+    drawLimb(ls, lMid, armThick * 1.15, accentColor);
+    drawLimb(lMid, le, armThick * 0.9, skinFront);
+    drawLimb(le, lw, armThick * 0.86, skinFront);
+    drawHand(lw, skinFront);
+  } else {
+    // Left arm
+    const lMid = { x: (ls.x + le.x) * 0.5, y: (ls.y + le.y) * 0.5 };
+    drawLimb(ls, lMid, armThick * 1.15, accentColor);
+    drawLimb(lMid, le, armThick * 0.9, skinFront);
+    drawLimb(le, lw, armThick * 0.86, skinFront);
+    drawHand(lw, skinFront);
+    // Right arm
+    const rMid = { x: (rs.x + re.x) * 0.5, y: (rs.y + re.y) * 0.5 };
+    drawLimb(rs, rMid, armThick * 1.15, accentColor);
+    drawLimb(rMid, re, armThick * 0.9, skinFront);
+    drawLimb(re, rw, armThick * 0.86, skinFront);
+    drawHand(rw, skinFront);
+  }
+
+  // Remove unused vars
+  void torsoLen;
+  void midAnkleX;
+}
+
+/**
  * Generates realistic animated MediaPipe-format landmarks for Demo Mode
  * so users can experience live angle tracking & rep counting without a webcam.
  */

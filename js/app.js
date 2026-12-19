@@ -6,6 +6,7 @@ import { EXERCISES, getExerciseById, estimateCalories } from './exercises.js';
 import {
   loadPoseLandmarker,
   drawPoseOverlay,
+  drawHumanDemoFigure,
   getVideoDrawRect,
   generateDemoPose,
   isPoseModelCached,
@@ -611,11 +612,9 @@ function playIntroDemoOverlay(ex, durationMs = 4600) {
 
       const phaseT = (elapsed % repPeriodMs) / repPeriodMs;
       const lm = generateDemoPose(ex.id, phaseT);
-      drawPoseOverlay(ctx, canvas.width, canvas.height, lm, {
+      drawHumanDemoFigure(ctx, canvas.width, canvas.height, lm, {
         accentColor: ex.accent,
-        goodForm: true,
-        mirror: false,
-        darkBg: true
+        exerciseId: ex.id
       });
       if (phaseEl) {
         const isPeak = phaseT > 0.35 && phaseT < 0.65;
