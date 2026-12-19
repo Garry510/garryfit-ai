@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Exercise Catalog
+ * GarryFit AI — Exercise Catalog
  * Each exercise defines its biomechanical tracking mode, thresholds,
  * calorie parameters (MET + per-rep bonus), target presets, and coaching cues.
  */

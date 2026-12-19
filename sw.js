@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Offline-First Service Worker
+ * GarryFit AI — Offline-First Service Worker
  * - Precaches the full app shell so every tab, Demo Mode, Manual Count,
  *   Temp Profiles, Reports, and Day-Wise Log work 100% offline.
  * - Runtime-caches MediaPipe WASM & pose model files so once downloaded
@@ -7,7 +7,7 @@
  *   live AI webcam tracking also works completely offline.
  */
 
-const CACHE_NAME = 'fitcount-ai-v3';
+const CACHE_NAME = 'garryfit-ai-v1';
 const MODEL_CACHE = 'fitcount-ai-model-v1';
 
 const APP_SHELL = [

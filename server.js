@@ -1,5 +1,5 @@
 /**
- * Minimal zero-dependency static file server for FitCount AI (PWA-ready).
+ * Minimal zero-dependency static file server for GarryFit AI (PWA-ready).
  * Run with: node server.js
  * Note: Desktop webcam works on http://localhost:8080.
  * For real mobile phones (camera + PWA install), deploy this folder to free HTTPS hosting
@@ -56,7 +56,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`FitCount AI is running at http://localhost:${PORT}`);
+  console.log(`GarryFit AI is running at http://localhost:${PORT}`);
   console.log('Tip: For mobile camera + PWA install, deploy to free HTTPS hosting (see README.md).');
   console.log('Press Ctrl+C to stop the server.');
 });

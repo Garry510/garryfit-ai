@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Local Storage, Temp/Guest Profiles & Day-Wise History Manager
+ * GarryFit AI — Local Storage, Temp/Guest Profiles & Day-Wise History Manager
  * Each profile (including Temporary Guest profiles) keeps its own isolated
  * targets, body stats, daily progress, workout logs, and streak — 100% offline.
  */
@@ -434,7 +434,7 @@ export function exportSessionsToCSV(sessions = loadSessions(), profileName = 'gu
   const a = document.createElement('a');
   a.href = url;
   const fileSlug = safeName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'guest';
-  a.download = `fitcount-${fileSlug}-${toDateKey()}.csv`;
+  a.download = `garryfit-${fileSlug}-${toDateKey()}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

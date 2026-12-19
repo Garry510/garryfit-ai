@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Main Application Controller
+ * GarryFit AI — Main Application Controller
  */
 
 import { EXERCISES, getExerciseById, estimateCalories } from './exercises.js';
@@ -1126,7 +1126,7 @@ function bindEvents() {
       if (choice?.outcome === 'accepted') {
         $('#btnInstallApp').classList.add('is-hidden');
         $('#installBanner').classList.add('is-hidden');
-        showToast('FitCount AI installed!');
+        showToast('GarryFit AI installed!');
       }
       state.deferredInstallPrompt = null;
     } else {
@@ -1145,7 +1145,7 @@ function bindEvents() {
     state.deferredInstallPrompt = e;
     $('#btnInstallApp').classList.remove('is-hidden');
     if (!sessionStorage.getItem('fitcount_install_dismissed')) {
-      $('#installBannerHint').textContent = 'One tap to add FitCount AI to your home screen.';
+      $('#installBannerHint').textContent = 'One tap to add GarryFit AI to your home screen.';
       $('#installBanner').classList.remove('is-hidden');
     }
   });

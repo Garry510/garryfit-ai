@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Exercise Rep Counter State Machine
+ * GarryFit AI — Exercise Rep Counter State Machine
  * Tracks live pose landmarks, smooths joint angles/ratios, enforces
  * hysteresis thresholds so jitter never double-counts, and records
  * per-rep duration and form quality score (0-100).

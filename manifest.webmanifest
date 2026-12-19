@@ -1,6 +1,6 @@
 {
-  "name": "FitCount AI — Exercise Counter",
-  "short_name": "FitCount AI",
+  "name": "GarryFit AI — Exercise Counter",
+  "short_name": "GarryFit",
   "description": "Lightweight AI exercise counter for push-ups, squats, and 5 more workouts with live camera tracking, day-wise logs, and instant calorie reports.",
   "start_url": "./index.html",
   "scope": "./",

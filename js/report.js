@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Post-Exercise Report Builder & Renderer
+ * GarryFit AI — Post-Exercise Report Builder & Renderer
  */
 
 import { estimateCalories, estimateHeartRateZone, getExerciseById } from './exercises.js';

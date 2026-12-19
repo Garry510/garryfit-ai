@@ -1,4 +1,4 @@
-# FitCount AI — Offline-Ready Mobile PWA Exercise Counter
+# GarryFit AI — Offline-Ready Mobile PWA Exercise Counter
 
 A lightweight, installable **Progressive Web App (PWA)** that tracks **7 simple exercises live via phone or laptop camera**, supports **Temp / Guest profiles** with isolated daily progress, works **offline**, and generates instant **calorie & form reports**.
 
@@ -19,12 +19,12 @@ A lightweight, installable **Progressive Web App (PWA)** that tracks **7 simple 
 
 ## Step 1: Push to GitHub
 
-1. Create a new empty repository on [github.com/new](https://github.com/new) (name it `fitcount-ai`). **Do not** add README or `.gitignore`.
+1. Create a new empty repository on [github.com/new](https://github.com/new) (name it `garryfit-ai`). **Do not** add README or `.gitignore`.
 2. Open PowerShell inside this folder and run:
    ```powershell
    cd C:\Users\staya\.gemini\antigravity\scratch\fitcount-ai
    git branch -M main
-   git remote add origin https://github.com/<YOUR-USERNAME>/fitcount-ai.git
+   git remote add origin https://github.com/<YOUR-USERNAME>/garryfit-ai.git
    git push -u origin main
    ```
 *(Replace `<YOUR-USERNAME>` with your GitHub username.)*
@@ -36,7 +36,7 @@ A lightweight, installable **Progressive Web App (PWA)** that tracks **7 simple 
 ### Option A — Netlify Connected to GitHub (Recommended: Auto-updates on push)
 1. Sign in at [app.netlify.com](https://app.netlify.com).
 2. Click **Add new site → Import an existing project → GitHub**.
-3. Pick your `fitcount-ai` repository.
+3. Pick your `garryfit-ai` repository.
 4. Leave Build Command **blank** (Publish directory is already set to `.` via `netlify.toml`).
 5. Click **Deploy site** → you get a live `https://your-site.netlify.app` link!
 

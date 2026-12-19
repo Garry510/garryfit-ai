@@ -1,5 +1,5 @@
 /**
- * FitCount AI — Pose Detection & Skeleton Overlay
+ * GarryFit AI — Pose Detection & Skeleton Overlay
  * Uses MediaPipe Pose Landmarker (via jsDelivr CDN) for real-time,
  * 100% browser-local body landmark detection. No video leaves your device.
  */
